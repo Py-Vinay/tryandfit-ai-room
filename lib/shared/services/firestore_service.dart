@@ -1,0 +1,162 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/user_model.dart';
+import '../models/tryon_result.dart';
+import '../../core/constants/app_constants.dart';
+
+class FirestoreService {
+  final _db = FirebaseFirestore.instance;
+
+  DocumentReference _userDoc(String uid) => _db.collection('users').doc(uid);
+  CollectionReference get _history => _db.collection('tryOnHistory');
+  CollectionReference get _ledger => _db.collection('creditLedger');
+
+  Stream<UserModel?> userStream(String uid) {
+    return _userDoc(uid).snapshots().map((snap) {
+      if (!snap.exists) return null;
+      final data = Map<String, dynamic>.from(snap.data() as Map);
+      _convertTimestamps(data);
+      return UserModel.fromMap(data, uid);
+    });
+  }
+
+  Future<void> createOrUpdateUser(fb_auth.User user) async {
+    final ref = _userDoc(user.uid);
+    final snap = await ref.get();
+    if (!snap.exists) {
+      await ref.set({
+        'email': user.email ?? '',
+        'displayName': user.displayName ?? 'there',
+        'photoUrl': user.photoURL,
+        'credits': AppConfig.freeCreditsOnSignup,
+        'createdAt': FieldValue.serverTimestamp(),
+        'isSubscribed': false,
+        'subscriptionExpiresAt': null,
+      });
+      await _ledger.add({
+        'userId': user.uid,
+        'type': 'signupBonus',
+        'creditsDelta': AppConfig.freeCreditsOnSignup,
+        'productId': null,
+        'priceInSmallestUnit': null,
+        'currencyCode': null,
+        'relatedTryOnId': null,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } else {
+      await ref.update({
+        'displayName': user.displayName ?? '',
+        'photoUrl': user.photoURL,
+      });
+    }
+  }
+
+  /// Atomically checks and decrements 1 credit.
+  /// Returns false if balance is insufficient.
+  /// Creates the user doc if it's missing (race on first sign-in).
+  Future<bool> spendCredit(String uid) {
+    return _db.runTransaction<bool>((txn) async {
+      final ref = _userDoc(uid);
+      final snap = await txn.get(ref);
+
+      if (!snap.exists) {
+        // Doc not yet created (race between createOrUpdateUser and first generation).
+        // Create it now so txn.update doesn't throw NOT_FOUND.
+        txn.set(ref, {
+          'email': '',
+          'displayName': '',
+          'photoUrl': null,
+          'credits': AppConfig.freeCreditsOnSignup - AppConfig.creditsPerGeneration,
+          'createdAt': FieldValue.serverTimestamp(),
+          'isSubscribed': false,
+          'subscriptionExpiresAt': null,
+        });
+        return true;
+      }
+
+      final credits =
+          (snap.data() as Map<String, dynamic>?)?['credits'] as int? ?? 0;
+      if (credits < AppConfig.creditsPerGeneration) return false;
+      txn.update(ref,
+          {'credits': FieldValue.increment(-AppConfig.creditsPerGeneration)});
+      return true;
+    });
+  }
+
+  Future<void> addCredits(String uid, int amount, {String? productId}) async {
+    await _userDoc(uid).update({'credits': FieldValue.increment(amount)});
+    await _ledger.add({
+      'userId': uid,
+      'type': productId != null ? 'purchase' : 'signupBonus',
+      'creditsDelta': amount,
+      'productId': productId,
+      'priceInSmallestUnit': null,
+      'currencyCode': null,
+      'relatedTryOnId': null,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<String> saveTryOnResult({
+    required String uid,
+    required String sessionId,
+    required String userPhotoUrl,
+    required OutfitSource outfitSource,
+    String? outfitPhotoUrl,
+    String? outfitId,
+    String? outfitName,
+    String? aiPromptUsed,
+  }) async {
+    final doc = await _history.add({
+      'userId': uid,
+      'sessionId': sessionId,
+      'userPhotoUrl': userPhotoUrl,
+      'outfitSource': outfitSource.name,
+      'outfitPhotoUrl': outfitPhotoUrl,
+      'outfitId': outfitId,
+      'outfitName': outfitName,
+      'aiPromptUsed': aiPromptUsed,
+      'status': TryOnStatus.pending.name,
+      'resultImageUrl': null,
+      'errorMessage': null,
+      'creditsCost': AppConfig.creditsPerGeneration,
+      'createdAt': FieldValue.serverTimestamp(),
+      'completedAt': null,
+    });
+    return doc.id;
+  }
+
+  Future<void> completeTryOn(String docId, String resultImageUrl) async {
+    await _history.doc(docId).update({
+      'resultImageUrl': resultImageUrl,
+      'status': TryOnStatus.completed.name,
+      'completedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Stream<List<TryOnResult>> tryOnHistoryStream(String uid) {
+    return _history
+        .where('userId', isEqualTo: uid)
+        .orderBy('createdAt', descending: true)
+        .limit(20)
+        .snapshots()
+        .map((snap) => snap.docs.map((doc) {
+              final data = Map<String, dynamic>.from(doc.data() as Map);
+              _convertTimestamps(data);
+              return TryOnResult.fromMap(data, doc.id);
+            }).toList());
+  }
+
+  void _convertTimestamps(Map<String, dynamic> data) {
+    for (final key in data.keys.toList()) {
+      if (data[key] is Timestamp) {
+        data[key] = (data[key] as Timestamp).toDate();
+      }
+    }
+  }
+}
+
+final firestoreServiceProvider = Provider<FirestoreService>(
+  (_) => FirestoreService(),
+);
