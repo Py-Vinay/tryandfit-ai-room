@@ -1,5 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import '../models/user_model.dart';
 import '../services/firestore_service.dart';
 
@@ -30,11 +32,36 @@ class AuthService {
   AuthService(this._auth);
   final FirebaseAuth _auth;
 
-  Future<UserCredential> signInWithGoogle() {
-    return _auth.signInWithPopup(GoogleAuthProvider());
+  /// `signInWithPopup` is a web-only Firebase Auth API — on Android/iOS it
+  /// throws "popup is only supported for web based application". Native
+  /// platforms need the `google_sign_in` package to get an ID token, then
+  /// exchange it for a Firebase credential.
+  Future<UserCredential> signInWithGoogle() async {
+    if (kIsWeb) {
+      return _auth.signInWithPopup(GoogleAuthProvider());
+    }
+
+    final googleUser = await GoogleSignIn().signIn();
+    if (googleUser == null) {
+      throw FirebaseAuthException(
+        code: 'sign-in-cancelled',
+        message: 'Sign-in was cancelled.',
+      );
+    }
+    final googleAuth = await googleUser.authentication;
+    final credential = GoogleAuthProvider.credential(
+      idToken: googleAuth.idToken,
+      accessToken: googleAuth.accessToken,
+    );
+    return _auth.signInWithCredential(credential);
   }
 
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    if (!kIsWeb) {
+      await GoogleSignIn().signOut();
+    }
+    await _auth.signOut();
+  }
 }
 
 final authServiceProvider = Provider<AuthService>(

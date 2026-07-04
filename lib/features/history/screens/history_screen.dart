@@ -7,6 +7,8 @@ import '../../../core/router/app_routes.dart';
 import '../../../shared/models/tryon_result.dart';
 import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/services/firestore_service.dart';
+import '../../../shared/utils/image_utils.dart';
+import '../../../shared/widgets/tryon_thumbnail.dart';
 
 final _historyProvider =
     StreamProvider.family<List<TryOnResult>, String>((ref, uid) {
@@ -48,10 +50,13 @@ class _HistoryList extends ConsumerWidget {
 
     return historyAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(
-        child: Text('Failed to load history',
-            style: Theme.of(context).textTheme.bodySmall),
-      ),
+      error: (e, st) {
+        debugPrint('[HistoryScreen] stream error: $e\n$st');
+        return Center(
+          child: Text('Failed to load history',
+              style: Theme.of(context).textTheme.bodySmall),
+        );
+      },
       data: (results) {
         if (results.isEmpty) {
           return Center(
@@ -82,60 +87,67 @@ class _HistoryList extends ConsumerWidget {
   }
 }
 
-class _HistoryTile extends StatelessWidget {
+class _HistoryTile extends ConsumerWidget {
   const _HistoryTile({required this.result});
 
   final TryOnResult result;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final label = result.outfitName ?? _sourceLabel(result.outfitSource);
     final time = _formatDate(result.createdAt);
 
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 52,
-            height: 64,
-            decoration: BoxDecoration(
-              color: AppColors.accentSurface,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+    return GestureDetector(
+      onTap: () => viewOrDownloadImage(context, result.resultImageUrl),
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 52,
+              height: 64,
+              decoration: BoxDecoration(
+                color: AppColors.accentSurface,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                child: TryOnThumbnail(result: result),
+              ),
             ),
-            child: result.userPhotoUrl.isNotEmpty
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                    child: Image.network(result.userPhotoUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Icon(
-                            Icons.checkroom,
-                            color: AppColors.accentLavender,
-                            size: 22)),
-                  )
-                : const Icon(Icons.checkroom,
-                    color: AppColors.accentLavender, size: 22),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: AppSpacing.xs),
-                Text(time,
-                    style: Theme.of(context).textTheme.bodySmall),
-              ],
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(time,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
             ),
-          ),
-          const Icon(Icons.chevron_right, color: AppColors.textTertiary),
-        ],
+            IconButton(
+              icon: Icon(
+                result.isSaved ? Icons.favorite : Icons.favorite_border,
+                color: result.isSaved
+                    ? AppColors.accentLavender
+                    : AppColors.textTertiary,
+                size: 20,
+              ),
+              onPressed: () => ref
+                  .read(firestoreServiceProvider)
+                  .setSaved(result.id, !result.isSaved),
+            ),
+            const Icon(Icons.chevron_right, color: AppColors.textTertiary),
+          ],
+        ),
       ),
     );
   }

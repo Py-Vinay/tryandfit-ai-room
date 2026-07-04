@@ -1,11 +1,57 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/providers/credits_provider.dart';
+import '../../../shared/services/firestore_service.dart';
 import '../../../shared/widgets/app_bottom_nav.dart';
+
+final _tryOnCountProvider =
+    StreamProvider.family<int, String>((ref, uid) {
+  return ref.read(firestoreServiceProvider).tryOnCountStream(uid);
+});
+
+final _savedLooksCountProvider =
+    StreamProvider.family<int, String>((ref, uid) {
+  return ref.read(firestoreServiceProvider).savedLooksCountStream(uid);
+});
+
+Future<void> _launchOrShowError(BuildContext context, Uri uri) async {
+  final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!launched && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open that link')),
+    );
+  }
+}
+
+/// `AppConfig.privacyPolicyUrl` points to a domain that isn't registered
+/// yet, so linking out would show a broken-page error. Show an honest
+/// placeholder instead of fabricated legal text until a real policy page
+/// exists at that URL.
+void _showPrivacyPolicyPlaceholder(BuildContext context) {
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: const Color(0xFF1C182A),
+      title: const Text('Privacy policy'),
+      content: const Text(
+        'Our full privacy policy page is coming soon. In the meantime, if '
+        'you have any questions about how your data is handled, reach out '
+        'at ${AppConfig.supportEmail}.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -46,9 +92,31 @@ class ProfileScreen extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
               child: Row(
                 children: [
-                  const _StatColumn(value: '24', label: 'Try-ons'),
+                  _StatColumn(
+                    value: user == null
+                        ? '0'
+                        : ref
+                            .watch(_tryOnCountProvider(user.uid))
+                            .when(
+                              data: (count) => '$count',
+                              loading: () => '…',
+                              error: (_, __) => '—',
+                            ),
+                    label: 'Try-ons',
+                  ),
                   _StatColumn(value: '$credits', label: 'Credits'),
-                  const _StatColumn(value: '8', label: 'Saved'),
+                  _StatColumn(
+                    value: user == null
+                        ? '0'
+                        : ref
+                            .watch(_savedLooksCountProvider(user.uid))
+                            .when(
+                              data: (count) => '$count',
+                              loading: () => '…',
+                              error: (_, __) => '—',
+                            ),
+                    label: 'Saved',
+                  ),
                 ],
               ),
             ),
@@ -56,7 +124,7 @@ class ProfileScreen extends ConsumerWidget {
             _MenuRow(
               icon: Icons.favorite_outline,
               label: 'Saved looks',
-              onTap: () {},
+              onTap: () => context.go(AppRoutes.savedLooks),
             ),
             _MenuRow(
               icon: Icons.history,
@@ -71,7 +139,7 @@ class ProfileScreen extends ConsumerWidget {
             _MenuRow(
               icon: Icons.receipt_long_outlined,
               label: 'Purchase history',
-              onTap: () {},
+              onTap: () => context.go(AppRoutes.purchaseHistory),
             ),
             _MenuRow(
               icon: Icons.settings_outlined,
@@ -81,12 +149,13 @@ class ProfileScreen extends ConsumerWidget {
             _MenuRow(
               icon: Icons.help_outline,
               label: 'Help & support',
-              onTap: () {},
+              onTap: () => _launchOrShowError(
+                  context, Uri(scheme: 'mailto', path: AppConfig.supportEmail)),
             ),
             _MenuRow(
               icon: Icons.shield_outlined,
               label: 'Privacy policy',
-              onTap: () {},
+              onTap: () => _showPrivacyPolicyPlaceholder(context),
             ),
             _MenuRow(
               icon: Icons.logout,

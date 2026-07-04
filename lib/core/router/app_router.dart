@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'app_routes.dart';
 import '../../features/auth/screens/splash_screen.dart';
@@ -10,7 +13,9 @@ import '../../features/outfits/screens/outfit_catalog_screen.dart';
 import '../../features/processing/screens/processing_screen.dart';
 import '../../features/result/screens/result_screen.dart';
 import '../../features/credits/screens/credits_screen.dart';
+import '../../features/credits/screens/purchase_history_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
+import '../../features/profile/screens/saved_looks_screen.dart';
 import '../../features/history/screens/history_screen.dart';
 
 /// Single source of truth for app navigation. Using go_router (rather
@@ -18,8 +23,24 @@ import '../../features/history/screens/history_screen.dart';
 /// which matters for deep links later (e.g. a push notification that
 /// opens straight to the Credits screen) and keeps back-button behavior
 /// predictable across the multi-step try-on flow.
+
+/// Routes reachable without being signed in. Everything else redirects to
+/// onboarding if there's no authenticated user — stops e.g. typing
+/// `/processing` directly in the URL bar on web from reaching
+/// upload/AI-generation screens while signed out (StorageService would
+/// otherwise fall back to a `'guest'` uid that storage.rules now rejects).
+const _publicRoutes = {AppRoutes.splash, AppRoutes.onboarding};
+
 final appRouter = GoRouter(
   initialLocation: AppRoutes.splash,
+  refreshListenable:
+      GoRouterRefreshStream(FirebaseAuth.instance.authStateChanges()),
+  redirect: (context, state) {
+    final isSignedIn = FirebaseAuth.instance.currentUser != null;
+    final isPublicRoute = _publicRoutes.contains(state.matchedLocation);
+    if (!isSignedIn && !isPublicRoute) return AppRoutes.onboarding;
+    return null;
+  },
   routes: [
     GoRoute(
       path: AppRoutes.splash,
@@ -69,5 +90,31 @@ final appRouter = GoRouter(
       path: AppRoutes.history,
       builder: (context, state) => const HistoryScreen(),
     ),
+    GoRoute(
+      path: AppRoutes.purchaseHistory,
+      builder: (context, state) => const PurchaseHistoryScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.savedLooks,
+      builder: (context, state) => const SavedLooksScreen(),
+    ),
   ],
 );
+
+/// Converts a [Stream] into a [Listenable] so go_router's
+/// `refreshListenable` can re-run `redirect` whenever Firebase auth state
+/// changes, not just on the next navigation.
+class GoRouterRefreshStream extends ChangeNotifier {
+  GoRouterRefreshStream(Stream<dynamic> stream) {
+    notifyListeners();
+    _subscription = stream.asBroadcastStream().listen((_) => notifyListeners());
+  }
+
+  late final StreamSubscription<dynamic> _subscription;
+
+  @override
+  void dispose() {
+    _subscription.cancel();
+    super.dispose();
+  }
+}

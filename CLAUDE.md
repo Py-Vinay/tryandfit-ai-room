@@ -20,16 +20,59 @@ gets an AI-generated image of themselves wearing it. Monetized via credits.
 ## Firebase status — IMPORTANT
 - Firebase Auth (Google Sign-In): enabled and fully wired.
 - **Firestore and Storage: ENABLED** — billing was sorted, both are live.
-  Firestore rules are currently in **test mode** (open read/write). Production
-  rules have NOT been configured yet — do not assume they are locked down.
+  **Firestore rules are locked down** (as of 2026-07-04) — no longer test
+  mode. Source of truth is [firestore.rules](firestore.rules) at the repo
+  root; deployed manually by pasting into Firebase Console → Firestore
+  Database → Rules tab (Firebase CLI is broken, see below, so no
+  `firebase deploy`). Users can only read/write their own `users`,
+  `tryOnHistory`, and `creditLedger` documents, and only the fields the
+  app's code actually writes. **Known gap**: credit purchases (`addCredits`
+  in `firestore_service.dart`) have no server-side receipt verification —
+  rules only bound the credits delta to known pack amounts
+  (10/50/150/999), they can't verify a purchase actually happened. Closing
+  that fully needs the Cloud Functions work (see Known gaps below).
+  **Storage rules are also locked down** (as of 2026-07-04) — source of
+  truth is [storage.rules](storage.rules), deployed the same manual way
+  via Firebase Console → Storage → Rules tab. Uploads live at
+  `tryons/{uid}/{sessionId}/{fileName}`; a user can only read/write their
+  own `uid` folder, capped at 15MB, images only. **Related gap, now
+  fixed** (2026-07-04): the app previously had no router guard forcing
+  sign-in before reaching camera/processing screens — see the router
+  auth guard note in "Resolved" at the end of Known gaps below.
 - `lib/firebase_options.dart` is **hand-written**, not generated via
   `flutterfire configure` (the Firebase CLI login is broken on this machine —
   known bug, Node v24 + Firebase CLI v13+ on Windows, firebase-tools #10681).
-  Only the **web** platform config is filled in. Android/iOS platform blocks
-  will throw `UnsupportedError` — don't attempt to run on Android/iOS.
+  **web** and **android** platform config are filled in (as of 2026-07-03).
+  **iOS** platform block still throws `UnsupportedError` — don't attempt to
+  run on iOS until that's added the same way.
+- Android platform scaffold (`android/` folder) was added 2026-07-03 via
+  `flutter create --platforms=android .`, then hand-corrected: Flutter's
+  default template uses a placeholder `com.example.tryandfit_ai_room`
+  package — this was fixed to the real `com.nextgenapp.tryandfitairoom` in
+  `android/app/build.gradle.kts` (`namespace`/`applicationId`) and by
+  moving `MainActivity.kt` into the matching `com/nextgenapp/tryandfitairoom`
+  folder with an updated `package` declaration. The Android Firebase app
+  values in `firebase_options.dart` came from a `google-services.json`
+  downloaded from Firebase Console (an Android app for this package was
+  already registered there from an earlier attempt) — that file itself was
+  NOT added to the project; only the values were hand-copied into the
+  `android` FirebaseOptions block, consistent with this project's
+  options-in-Dart-code approach (no Google Services Gradle plugin needed).
+- **Google Sign-In on Android: confirmed working end-to-end as of
+  2026-07-04.** Needed two separate fixes, not just one: (1) code —
+  `AuthService.signInWithGoogle()` in `auth_provider.dart` was calling
+  `signInWithPopup`, a **web-only** Firebase Auth API that fails
+  immediately on Android with "popup is only supported for web based
+  application" — fixed with a `kIsWeb` branch using the `google_sign_in`
+  package + `signInWithCredential` for native platforms; (2) config — the
+  debug keystore's SHA-1 fingerprint
+  (`9F:B6:79:8A:BC:73:2E:D4:5C:74:F6:1C:67:3B:D9:60:F4:93:B5:4F`) had to
+  be added to the Android app's settings in Firebase Console. If Android
+  sign-in ever breaks again, check the code path first, not just the
+  fingerprint.
 - `lib/main.dart` calls `Firebase.initializeApp()` using
-  `DefaultFirebaseOptions.currentPlatform` — working (tested via
-  `flutter run -d chrome`).
+  `DefaultFirebaseOptions.currentPlatform` — confirmed working on both web
+  (`flutter run -d chrome`) and Android (`flutter run -d <deviceId>`).
 - Do NOT attempt `flutterfire configure` or `firebase login` again — known
   broken. Prefer hand-editing `firebase_options.dart` from Firebase Console.
 - **Vertex AI** is enabled in the Firebase Console (required for Firebase AI
@@ -126,6 +169,33 @@ Two variants depending on outfit source:
   5. 2026-07-03: with mimeType fixed, swap worked but old garment's
      sleeves stayed visible under the new (shorter-sleeve) garment —
      added the "fill newly-exposed skin" paragraph above to fix.
+  6. 2026-07-04: swap worked for a plain solid-color t-shirt but failed
+     (output identical to input, no edit) for a plaid/checkered
+     long-sleeve button-up — notably, the person's own photo is *also*
+     wearing a plaid button-up shirt. Debug logs showed no error/safety
+     block/explanatory text either time — Gemini just silently returned
+     an unedited image for the plaid case. Hypothesis: the model
+     under-edits when the new garment looks structurally/visually
+     similar to what's already worn, and/or struggles to commit to
+     faithfully reproducing a complex pattern. Added an explicit clause
+     to `_buildSwapPrompt()`: perform a full replacement even if the new
+     garment looks similar in style to the current one, and faithfully
+     reproduce complex patterns (plaid/checkered/striped/printed) rather
+     than simplifying them. **Confirmed working** by the user — plaid
+     shirt swap succeeded after this fix.
+  7. 2026-07-04: with an outfit-source photo of a *model wearing* the
+     garment (rather than a flat product shot), the swap succeeded but
+     added a structural detail that wasn't there (an extra pocket) —
+     likely the model guessing at ambiguous/partially-occluded detail
+     from the model-wearing angle rather than replicating exactly what's
+     visible. Added a clause: only include structural details (pockets,
+     buttons, zippers, seams, logos) that are clearly visible in Image 2,
+     don't invent or duplicate anything, and keep partially-hidden areas
+     plain rather than guessing. **Confirmed working** — pocket count
+     matched the source after this fix, and the user separately confirmed
+     color fidelity is also correct. As of 2026-07-04 the photo-swap
+     prompt is confirmed working across solid-color, complex-pattern,
+     and model-worn-photo outfit sources — no known open issues with it.
   Also added (2026-07-03): `safetySettings` on the model set to
   `HarmBlockThreshold.none` for all 4 categories — added while chasing
   symptom #3, turned out not to be the cause, but left in since it's low
@@ -180,19 +250,170 @@ but is NOT used for the immediate result display.
   wear, Footwear, Jacket/coat, Headwear, Eyewear, Accessories, Jewelry.
 
 ## Known gaps / pending work (priority order)
-1. **Outfit swap quality** — prompt improved with explicit image labels +
-   numbered rules; needs real-world testing to confirm Gemini is actually
-   replacing clothing correctly.
-2. **Firestore rules** — currently test mode (open). Production rules needed
-   before any real launch.
-3. **History screen** — placeholder data. Needs `tryOnHistoryStream(uid)`
-   from `FirestoreService` wired into the screen.
-4. **Outfit Catalog** — placeholder data. Needs real Firestore
+1. **Test native "Save to phone" on a real Android device** — code is
+   written (see Resolved section below: `gal` package, `PhotoViewerScreen`,
+   `viewOrDownloadImage()`), confirmed working on web (opens image in a
+   new tab), but the native gallery-save path has NOT yet been tested on
+   the physical device. Next session should switch to `flutter run -d
+   RZ8R41FZ1FZ` (or current device id) and verify tapping a photo opens
+   the full-screen viewer and "Save to phone" actually saves to the
+   gallery.
+2. **Firebase Functions for purchase verification** — the credits-purchase
+   flow (`addCredits` in `firestore_service.dart`) has no server-side
+   receipt verification; Firestore rules only bound the credits delta to
+   known pack amounts, they can't confirm a real purchase happened.
+3. **Outfit Catalog** — placeholder data. Needs real Firestore
    `outfitCatalog` collection + screen wired.
-5. **Firebase Functions + Nano Banana AI** — placeholder only.
-6. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
-   purchase handler is a no-op placeholder.
-7. **Save photo** button on result screen — currently a no-op.
+4. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
+   purchase handler is a no-op placeholder (client writes credits directly
+   in "test mode" — see gap #2 above).
+5. **Verify Purchase History screen** — code is written (see Resolved
+   section below), Firestore index created, but the user hasn't yet
+   explicitly confirmed the screen renders correctly end-to-end. Don't
+   assume done — ask/check before building on top of it.
+6. **Settings menu item** — the only remaining no-op `_MenuRow` on the
+   Profile screen (`onTap: () {}`); scope undefined — no decisions made
+   yet about what settings this app should even have.
+7. **Compress/resize uploaded photos before sending to Gemini/Storage** —
+   discussed 2026-07-04, deferred. `image_picker`'s `imageQuality` is a
+   no-op on Flutter Web (see AI Try-On mimeType bug above), so this needs
+   its own resize/re-encode step (e.g. `image` package or canvas-based
+   resize) that works on both web and Android — not just flipping a flag.
+   Benefit: faster uploads, lower Storage/bandwidth cost; Gemini's image
+   models work at fixed internal resolutions anyway so raw multi-MP
+   photos don't add fidelity.
+
+Resolved: outfit swap quality (confirmed working 2026-07-03, see AI Try-On
+section above), Firestore rules, Storage rules (both locked down
+2026-07-04), and the router auth guard (2026-07-04 — `appRouter` in
+`app_router.dart` now redirects signed-out users to onboarding for every
+route except splash/onboarding itself; the previously-fake "Continue as
+guest" button was removed and "Continue with Apple" now shows a
+"not available yet" message instead of faking success, since neither
+performed real Firebase sign-in and would have been immediately bounced
+back by the new guard).
+
+Also resolved: **History screen** (2026-07-04) — was never actually
+placeholder data (already used the real `tryOnHistoryStream(uid)`; that
+old note was stale). Fixed two real, separate bugs found along the way:
+(1) a crash in `TryOnResult.fromMap` casting an already-converted
+`DateTime` back to `String` — see `_parseDate` helper in
+`tryon_result.dart`; (2) the `tryOnHistoryStream` query (`where('userId')`
++ `orderBy('createdAt')`) needs a Firestore composite index, which didn't
+exist — created manually via Firebase Console (Firestore → Indexes),
+fields `userId` Ascending + `createdAt` Descending, scope Collection.
+Also added a base64-thumbnail feature (`lib/shared/utils/image_utils.dart`,
+`userPhotoThumbnailBase64` field on `tryOnHistory` docs) to work around
+Storage-URL CORS on Flutter Web — confirmed showing correctly for new
+entries; older entries (created before this field existed) correctly fall
+back to a generic icon, which is expected, not a bug.
+
+Also resolved (2026-07-04): 3 of 6 Profile screen placeholder items
+(originally).
+- **"Try-ons" stat** — was hardcoded `'24'`; see live-stream note below.
+- **Help & support** — opens a `mailto:` link to `AppConfig.supportEmail`
+  via the new `url_launcher` package dependency.
+- **Privacy policy** — `AppConfig.privacyPolicyUrl` points to
+  `tryandfitairoom.app`, a domain that isn't actually registered
+  (confirmed via `DNS_PROBE_FINISHED_NXDOMAIN` when tested) — rather than
+  link out to a broken page, or fabricate placeholder legal text, it now
+  shows an honest in-app dialog ("coming soon" + support email contact).
+  Swap in a real `launchUrl` call once a real privacy policy page exists.
+
+Also resolved: **Purchase History screen** (2026-07-04) — new screen
+`lib/features/credits/screens/purchase_history_screen.dart`, route
+`AppRoutes.purchaseHistory`, reads the existing live `creditLedger`
+collection via new `FirestoreService.creditLedgerStream(uid)`. Needed the
+same fix pattern as History: (1) pre-emptively fixed the same
+`createdAt`-cast-as-String bug in `CreditTransaction.fromMap` before it
+ever crashed, (2) needed its own new Firestore composite index (collection
+`creditLedger`, fields `userId` Ascending + `createdAt` Descending, scope
+Collection) since Firestore doesn't share indexes across collections even
+for the identical query shape.
+
+Also resolved: **Saved Looks feature** (2026-07-04) — the last of the big
+Profile placeholders. New `isSaved` boolean field added directly to
+existing `tryOnHistory` docs (no new collection) via
+`FirestoreService.setSaved(docId, bool)`. Heart/favorite toggle buttons
+added to History tiles, Saved Looks tiles, and the Result screen's app
+bar. New screen `lib/features/profile/screens/saved_looks_screen.dart`
+(route `AppRoutes.savedLooks`) filters on `userId` + `isSaved` via
+`FirestoreService.savedLooksStream(uid)` — another new composite index
+needed (collection `tryOnHistory`, fields `userId` Ascending, `isSaved`
+Ascending, `createdAt` Descending). Each Firestore rules change (`isSaved`
+field, later `resultThumbnailBase64` field — see below) required a fresh
+manual republish in Firebase Console; forgetting this produces
+`permission-denied` errors that look like the generation itself failed.
+The Result screen's own `resultDocId` is threaded through
+`TryOnSessionState` so it knows which Firestore doc to toggle without a
+live stream.
+
+Also resolved: **History/Saved Looks thumbnails showed the wrong image**
+(2026-07-04) — they were showing `userPhotoThumbnailBase64` (the
+*original uploaded* photo), not the actual generated result. Fixed by
+generating a second thumbnail from the Gemini result bytes
+(`resultThumbnailBase64`, generated in `processing_screen.dart` right
+after generation completes, passed to `completeTryOn()`) and having
+`TryOnThumbnail` (`lib/shared/widgets/tryon_thumbnail.dart`) prefer it
+over the original-photo thumbnail. Older entries from before this field
+existed correctly fall back to the old thumbnail — expected, not a bug.
+
+Also resolved: **View/download the result image** (2026-07-04) — the
+Result screen's "Save photo" button was a no-op, and tapping a
+History/Saved Looks tile did nothing. Fixed with a platform-aware
+`viewOrDownloadImage()` helper (`lib/shared/utils/image_utils.dart`): on
+Flutter Web, opens the Storage URL directly in a new tab via
+`url_launcher` — this is plain browser navigation, not a script-mediated
+fetch, so unlike `Image.network()` it isn't blocked by Storage's CORS
+restriction, and the user can right-click "Save image as". On
+Android/iOS, pushes a new `PhotoViewerScreen`
+(`lib/shared/widgets/photo_viewer_screen.dart`) that displays the image
+in-app and has a real "Save to phone" button using the new `gal` package
+dependency (`Gal.putImageBytes()`) to save directly to the device photo
+gallery — required adding
+`android.permission.WRITE_EXTERNAL_STORAGE` (maxSdkVersion 29) to
+`AndroidManifest.xml`. **Confirmed working on web; NOT yet tested on
+Android** — see Known gaps above.
+
+Also resolved: **Profile stat counts didn't update live** (2026-07-04) —
+"Try-ons" and "Saved" counts used one-time `.count().get()` aggregation
+queries (`FutureProvider`s), which only refetch on a fresh provider
+instance (i.e. a full page reload), not when the underlying data changes
+via `setSaved()` or a new generation elsewhere in the app. The installed
+`cloud_firestore` version only supports one-time aggregate fetches, not
+live listeners for `.count()`. Fixed by switching both to plain (uncapped)
+snapshot-listener streams (`FirestoreService.tryOnCountStream()` /
+`savedLooksCountStream()`, both `StreamProvider`s) that derive the count
+from `snap.docs.length` — costs more bandwidth than a true aggregate
+count but is negligible at this app's scale and actually updates live.
+
+Purchase History screen (2026-07-04) — code written and index created,
+**final UI verification still pending** (see Known gaps item #5). Fixed
+the same `createdAt` cast bug pre-emptively in `CreditTransaction.fromMap`
+(`credit_transaction.dart`) before it ever caused a crash, using the same
+`_parseDate` pattern from `TryOnResult`. Added
+`FirestoreService.creditLedgerStream(uid)` (same query shape as
+`tryOnHistoryStream`) — as expected, this needed its own separate
+Firestore composite index (collection `creditLedger`, fields `userId`
+Ascending + `createdAt` Descending, scope Collection), created by the user
+2026-07-04. New screen: `lib/features/credits/screens/purchase_history_screen.dart`,
+route `AppRoutes.purchaseHistory` (`/purchase-history`), wired into
+`app_router.dart` and Profile's "Purchase history" menu item. Displays
+each ledger entry with a friendly label/icon per `TransactionType`,
+credits delta (+/-, colored), and price if present (currently always
+absent — every `addCredits()` call writes null price/currency since real
+IAP receipts aren't wired up yet).
+
+Separately: this session hit a severe machine-wide memory shortage
+(~95% used) that stalled Flutter builds completely (0% CPU, no Chrome
+debug instance would even spawn, `Get-CimInstance` calls took minutes).
+Closing Chrome tabs and killing orphaned `dart`/`dartvm`/`dartaotruntime`
+processes helped only briefly — available memory kept dropping anyway,
+and a full PC restart was ultimately needed to recover. If this pattern
+recurs (system-wide unresponsiveness, not just one stalled build), check
+memory early (`(Get-Counter '\Memory\Available MBytes').CounterSamples.CookedValue`)
+and recommend a restart sooner rather than continuing to chase it
+process-by-process.
 
 ## Environment quirks already discovered (avoid re-debugging these)
 - `dart`/`flutter` need `C:\src\flutter\bin` on PATH — already fixed.

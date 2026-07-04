@@ -10,12 +10,29 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/outfit_category.dart';
 import '../../../shared/models/tryon_result.dart';
 import '../../../shared/providers/tryon_session_provider.dart';
+import '../../../shared/services/firestore_service.dart';
+import '../../../shared/utils/image_utils.dart';
 
-class ResultScreen extends ConsumerWidget {
+class ResultScreen extends ConsumerStatefulWidget {
   const ResultScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ResultScreen> createState() => _ResultScreenState();
+}
+
+class _ResultScreenState extends ConsumerState<ResultScreen> {
+  bool _isSaved = false;
+
+  Future<void> _toggleSaved() async {
+    final docId = ref.read(tryOnSessionProvider).resultDocId;
+    if (docId == null) return;
+    final next = !_isSaved;
+    setState(() => _isSaved = next);
+    await ref.read(firestoreServiceProvider).setSaved(docId, next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final session = ref.watch(tryOnSessionProvider);
     final label = _labelFor(session);
 
@@ -30,6 +47,11 @@ class ResultScreen extends ConsumerWidget {
         ),
         title: const Text('Your result'),
         actions: [
+          IconButton(
+            icon: Icon(_isSaved ? Icons.favorite : Icons.favorite_border,
+                color: _isSaved ? AppColors.accentLavender : null),
+            onPressed: session.resultDocId == null ? null : _toggleSaved,
+          ),
           IconButton(
             icon: const Icon(Icons.share_outlined),
             onPressed: () {},
@@ -125,7 +147,8 @@ class ResultScreen extends ConsumerWidget {
                       const SizedBox(width: AppSpacing.md),
                       Expanded(
                         child: ElevatedButton.icon(
-                          onPressed: () {},
+                          onPressed: () => viewOrDownloadImage(
+                              context, session.resultImageUrl),
                           icon: const Icon(Icons.download_outlined, size: 16),
                           label: const Text('Save photo'),
                         ),

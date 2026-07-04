@@ -63,29 +63,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               _SignInButton(
                 label: 'Continue with Apple',
                 icon: Icons.apple,
-                onPressed: () => context.go(AppRoutes.home),
-              ),
-              const SizedBox(height: AppSpacing.xxl),
-              Row(
-                children: [
-                  const Expanded(child: Divider()),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                    child: Text(
-                      'or',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                  const Expanded(child: Divider()),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xxl),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: _loading ? null : () => context.go(AppRoutes.home),
-                  child: const Text('Continue as guest'),
-                ),
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('Sign in with Apple isn\'t available yet')),
+                  );
+                },
               ),
               const SizedBox(height: AppSpacing.xl),
               Text(

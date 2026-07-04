@@ -19,6 +19,7 @@ class TryOnSessionState {
     this.sessionId,
     this.resultImageUrl,
     this.resultImageBytes,
+    this.resultDocId,
   });
 
   /// Local file path (mobile) or blob URL (web) of the user's own photo.
@@ -62,6 +63,11 @@ class TryOnSessionState {
   /// Web to avoid CORS issues fetching the Storage URL.
   final Uint8List? resultImageBytes;
 
+  /// Firestore `tryOnHistory` doc id for this session's result — lets the
+  /// Result screen toggle `isSaved` on the right doc without a live
+  /// stream. Set once by `processing_screen.dart` after `saveTryOnResult`.
+  final String? resultDocId;
+
   bool get hasPhoto => userPhotoPath != null;
 
   bool get isReadyToGenerate {
@@ -92,6 +98,7 @@ class TryOnSessionState {
     String? sessionId,
     String? resultImageUrl,
     Uint8List? resultImageBytes,
+    String? resultDocId,
   }) {
     return TryOnSessionState(
       userPhotoPath: userPhotoPath ?? this.userPhotoPath,
@@ -106,6 +113,7 @@ class TryOnSessionState {
       sessionId: sessionId ?? this.sessionId,
       resultImageUrl: resultImageUrl ?? this.resultImageUrl,
       resultImageBytes: resultImageBytes ?? this.resultImageBytes,
+      resultDocId: resultDocId ?? this.resultDocId,
     );
   }
 }
@@ -161,6 +169,10 @@ class TryOnSessionNotifier extends StateNotifier<TryOnSessionState> {
 
   void setResultImageBytes(Uint8List bytes) {
     state = state.copyWith(resultImageBytes: bytes);
+  }
+
+  void setResultDocId(String docId) {
+    state = state.copyWith(resultDocId: docId);
   }
 
   void reset() {

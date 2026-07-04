@@ -19,4 +19,6 @@ class AppRoutes {
   static const credits = '/credits';
   static const profile = '/profile';
   static const history = '/history';
+  static const purchaseHistory = '/purchase-history';
+  static const savedLooks = '/saved-looks';
 }

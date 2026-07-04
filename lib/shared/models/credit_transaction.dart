@@ -55,8 +55,18 @@ class CreditTransaction {
       priceInSmallestUnit: map['priceInSmallestUnit'] as int?,
       currencyCode: map['currencyCode'] as String?,
       relatedTryOnId: map['relatedTryOnId'] as String?,
-      createdAt: DateTime.tryParse(map['createdAt'] as String? ?? '') ?? DateTime.now(),
+      createdAt: _parseDate(map['createdAt']) ?? DateTime.now(),
     );
+  }
+
+  /// Firestore `Timestamp` values arrive here already converted to
+  /// `DateTime` by `FirestoreService._convertTimestamps` — same bug/fix
+  /// as `TryOnResult._parseDate`, see that for details.
+  static DateTime? _parseDate(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
   }
 
   Map<String, dynamic> toMap() {

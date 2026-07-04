@@ -1,0 +1,35 @@
+rules_version = '2';
+
+// Production Firebase Storage rules for TryandFit AI Room.
+// Replaces the default "test mode" (open read/write) rules.
+//
+// Deploy manually via Firebase Console -> Storage -> Rules tab (paste
+// this file's contents, then Publish) since the Firebase CLI is broken
+// on this machine — see CLAUDE.md.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // tryons/{uid}/{sessionId}/{fileName} — the user's own photo, the
+    // outfit photo (camera/gallery only), and the Gemini-generated
+    // result image for one try-on session. Written by
+    // StorageService.uploadPhoto() / uploadGeneratedImage().
+    match /tryons/{uid}/{sessionId}/{fileName} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+
+      // 15MB cap and image-only content type — the app only ever
+      // uploads photos (image/jpeg) and one generated result
+      // (image/png), never anything else.
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+
+      allow delete: if false;
+    }
+
+    // Deny everything else by default.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

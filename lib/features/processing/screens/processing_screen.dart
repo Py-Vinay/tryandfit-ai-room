@@ -13,6 +13,7 @@ import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/providers/tryon_session_provider.dart';
 import '../../../shared/services/firestore_service.dart';
 import '../../../shared/services/gemini_service.dart';
+import '../../../shared/utils/image_utils.dart';
 
 class ProcessingScreen extends ConsumerStatefulWidget {
   const ProcessingScreen({super.key});
@@ -76,6 +77,13 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
             outfitPhotoUrl: outfitPhotoUrl,
           );
 
+      // Read bytes from the original local path to avoid browser CORS
+      // when fetching Firebase Storage URLs from Flutter Web. Read once
+      // here so it's available both for the History thumbnail below and
+      // the Gemini call further down.
+      final userBytes = await XFile(session.userPhotoPath!).readAsBytes();
+      final userPhotoThumbnailBase64 = generateThumbnailBase64(userBytes);
+
       // Save initial Firestore record (status: pending)
       final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
       String? docId;
@@ -86,17 +94,16 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
               uid: uid,
               sessionId: sessionId,
               userPhotoUrl: userPhotoUrl,
+              userPhotoThumbnailBase64: userPhotoThumbnailBase64,
               outfitSource: session.outfitSource!,
               outfitPhotoUrl: outfitPhotoUrl,
               outfitId: session.selectedOutfit?.id,
               outfitName: outfitName,
             );
+        ref.read(tryOnSessionProvider.notifier).setResultDocId(docId);
       }
 
       // Step 2 — call Gemini to generate the try-on.
-      // Read bytes from the original local paths to avoid browser CORS
-      // when fetching Firebase Storage URLs from Flutter Web.
-      final userBytes = await XFile(session.userPhotoPath!).readAsBytes();
       Uint8List? outfitBytes;
       if (session.outfitPhotoPath != null) {
         outfitBytes = await XFile(session.outfitPhotoPath!).readAsBytes();
@@ -128,9 +135,14 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
       ref.read(tryOnSessionProvider.notifier).setResultImageUrl(resultImageUrl);
 
       if (uid != null && docId != null) {
-        await ref
-            .read(firestoreServiceProvider)
-            .completeTryOn(docId, resultImageUrl);
+        // Thumbnail of the actual generated look (new outfit), not the
+        // original upload — this is what History/Saved Looks should show.
+        final resultThumbnailBase64 = generateThumbnailBase64(resultBytes);
+        await ref.read(firestoreServiceProvider).completeTryOn(
+              docId,
+              resultImageUrl,
+              resultThumbnailBase64: resultThumbnailBase64,
+            );
       }
 
       if (!mounted) return;

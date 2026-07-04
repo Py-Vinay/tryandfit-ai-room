@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/user_model.dart';
 import '../models/tryon_result.dart';
+import '../models/credit_transaction.dart';
 import '../../core/constants/app_constants.dart';
 
 class FirestoreService {
@@ -102,6 +103,7 @@ class FirestoreService {
     required String uid,
     required String sessionId,
     required String userPhotoUrl,
+    String? userPhotoThumbnailBase64,
     required OutfitSource outfitSource,
     String? outfitPhotoUrl,
     String? outfitId,
@@ -112,6 +114,7 @@ class FirestoreService {
       'userId': uid,
       'sessionId': sessionId,
       'userPhotoUrl': userPhotoUrl,
+      'userPhotoThumbnailBase64': userPhotoThumbnailBase64,
       'outfitSource': outfitSource.name,
       'outfitPhotoUrl': outfitPhotoUrl,
       'outfitId': outfitId,
@@ -123,16 +126,26 @@ class FirestoreService {
       'creditsCost': AppConfig.creditsPerGeneration,
       'createdAt': FieldValue.serverTimestamp(),
       'completedAt': null,
+      'isSaved': false,
     });
     return doc.id;
   }
 
-  Future<void> completeTryOn(String docId, String resultImageUrl) async {
+  Future<void> completeTryOn(
+    String docId,
+    String resultImageUrl, {
+    String? resultThumbnailBase64,
+  }) async {
     await _history.doc(docId).update({
       'resultImageUrl': resultImageUrl,
+      'resultThumbnailBase64': resultThumbnailBase64,
       'status': TryOnStatus.completed.name,
       'completedAt': FieldValue.serverTimestamp(),
     });
+  }
+
+  Future<void> setSaved(String docId, bool isSaved) async {
+    await _history.doc(docId).update({'isSaved': isSaved});
   }
 
   Stream<List<TryOnResult>> tryOnHistoryStream(String uid) {
@@ -146,6 +159,57 @@ class FirestoreService {
               _convertTimestamps(data);
               return TryOnResult.fromMap(data, doc.id);
             }).toList());
+  }
+
+  Stream<List<CreditTransaction>> creditLedgerStream(String uid) {
+    return _ledger
+        .where('userId', isEqualTo: uid)
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .map((snap) => snap.docs.map((doc) {
+              final data = Map<String, dynamic>.from(doc.data() as Map);
+              _convertTimestamps(data);
+              return CreditTransaction.fromMap(data, doc.id);
+            }).toList());
+  }
+
+  /// Total number of try-on attempts for the profile screen's stat row.
+  /// A plain (uncapped) snapshot listener rather than `tryOnHistoryStream`
+  /// (which is `.limit(20)`) or a `.count()` aggregation query — the
+  /// installed cloud_firestore version only supports one-time aggregate
+  /// fetches, not live listeners, which meant the stat only updated on a
+  /// full page refresh. This costs more bandwidth than a true aggregate
+  /// count (fetches full docs just to count them) but is negligible at
+  /// this app's scale and actually updates live.
+  Stream<int> tryOnCountStream(String uid) {
+    return _history
+        .where('userId', isEqualTo: uid)
+        .snapshots()
+        .map((snap) => snap.docs.length);
+  }
+
+  Stream<List<TryOnResult>> savedLooksStream(String uid) {
+    return _history
+        .where('userId', isEqualTo: uid)
+        .where('isSaved', isEqualTo: true)
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map((snap) => snap.docs.map((doc) {
+              final data = Map<String, dynamic>.from(doc.data() as Map);
+              _convertTimestamps(data);
+              return TryOnResult.fromMap(data, doc.id);
+            }).toList());
+  }
+
+  /// Same "live snapshot listener, not a one-time count" reasoning as
+  /// [tryOnCountStream].
+  Stream<int> savedLooksCountStream(String uid) {
+    return _history
+        .where('userId', isEqualTo: uid)
+        .where('isSaved', isEqualTo: true)
+        .snapshots()
+        .map((snap) => snap.docs.length);
   }
 
   void _convertTimestamps(Map<String, dynamic> data) {
