@@ -109,4 +109,11 @@ class AppConfig {
   static const String supportEmail = 'support@tryandfitairoom.app';
   static const String privacyPolicyUrl = 'https://tryandfitairoom.app/privacy';
   static const String termsUrl = 'https://tryandfitairoom.app/terms';
+
+  /// Gates the hidden "Developer" menu item/screens (catalog editor) —
+  /// only this account sees them. Firestore rules independently enforce
+  /// the same email check server-side, so this client-side gate is just
+  /// about not showing the menu item to anyone else, not the real
+  /// security boundary.
+  static const String developerEmail = 'vinayverma6230@gmail.com';
 }

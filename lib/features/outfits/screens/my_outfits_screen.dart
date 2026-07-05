@@ -6,7 +6,6 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/models/my_outfit.dart';
 import '../../../shared/models/outfit.dart';
-import '../../../shared/models/outfit_category.dart';
 import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/services/firestore_service.dart';
 import '../../../shared/widgets/app_bottom_nav.dart';
@@ -19,17 +18,9 @@ final _myOutfitsStreamProvider =
   return ref.read(firestoreServiceProvider).myOutfitsStream(uid);
 });
 
-/// TODO(backend): replace with a Firestore stream over the
-/// `outfitCatalog` collection once it's live. Hardcoded here so the
-/// screen is fully reviewable/navigable before that collection exists.
-const _placeholderOutfits = [
-  Outfit(id: '1', name: 'Business formal', imageUrl: '', category: OutfitCategory.jacketCoat, tags: ['Navy blazer set']),
-  Outfit(id: '2', name: 'Summer dress', imageUrl: '', category: OutfitCategory.topWear, tags: ['Floral midi']),
-  Outfit(id: '3', name: 'Smart casual', imageUrl: '', category: OutfitCategory.topWear, tags: ['Chinos + polo']),
-  Outfit(id: '4', name: 'Sportwear', imageUrl: '', category: OutfitCategory.bottomWear, tags: ['Track suit']),
-  Outfit(id: '5', name: 'Evening gown', imageUrl: '', category: OutfitCategory.topWear, tags: ['Red formal']),
-  Outfit(id: '6', name: 'Winter layer', imageUrl: '', category: OutfitCategory.jacketCoat, tags: ['Turtleneck']),
-];
+final _catalogStreamProvider = StreamProvider<List<Outfit>>((ref) {
+  return ref.read(firestoreServiceProvider).outfitCatalogStream();
+});
 
 /// Personal outfit collection — a "My outfits" / "Catalog" tab switcher,
 /// per product decision (option B of 3 layout mockups shown to the
@@ -47,6 +38,7 @@ class MyOutfitsScreen extends ConsumerWidget {
     final myOutfits = uid == null
         ? const <MyOutfit>[]
         : ref.watch(_myOutfitsStreamProvider(uid)).valueOrNull ?? const <MyOutfit>[];
+    final catalogState = ref.watch(_catalogStreamProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -107,25 +99,31 @@ class MyOutfitsScreen extends ConsumerWidget {
                         );
                       },
                     )
-                  : GridView.builder(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: AppSpacing.md,
-                        crossAxisSpacing: AppSpacing.md,
-                        childAspectRatio: 0.78,
-                      ),
-                      itemCount: _placeholderOutfits.length,
-                      itemBuilder: (context, index) {
-                        final outfit = _placeholderOutfits[index];
-                        return _CatalogTile(
-                          outfit: outfit,
-                          onTap: () => context.push(
-                            AppRoutes.outfitDetail,
-                            extra: OutfitDetailArgs.catalog(outfit),
-                          ),
-                        );
-                      },
+                  : catalogState.when(
+                      data: (catalogOutfits) => catalogOutfits.isEmpty
+                          ? const Center(child: Text('No catalog outfits yet'))
+                          : GridView.builder(
+                              padding: const EdgeInsets.all(AppSpacing.lg),
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                mainAxisSpacing: AppSpacing.md,
+                                crossAxisSpacing: AppSpacing.md,
+                                childAspectRatio: 0.78,
+                              ),
+                              itemCount: catalogOutfits.length,
+                              itemBuilder: (context, index) {
+                                final outfit = catalogOutfits[index];
+                                return _CatalogTile(
+                                  outfit: outfit,
+                                  onTap: () => context.push(
+                                    AppRoutes.outfitDetail,
+                                    extra: OutfitDetailArgs.catalog(outfit),
+                                  ),
+                                );
+                              },
+                            ),
+                      loading: () => const Center(child: CircularProgressIndicator()),
+                      error: (e, _) => Center(child: Text('Failed to load catalog: $e')),
                     ),
             ),
           ],
@@ -305,34 +303,35 @@ class _CatalogTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Container(
-                decoration: const BoxDecoration(
+              child: ClipRRect(
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.lg - 1)),
+                child: Container(
+                  width: double.infinity,
                   color: AppColors.accentSurface,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg - 1)),
-                ),
-                child: const Center(
-                  child: Icon(Icons.checkroom, size: 36, color: AppColors.accentLavender),
+                  child: outfit.imageUrl.isEmpty
+                      ? const Center(
+                          child: Icon(Icons.checkroom, size: 36, color: AppColors.accentLavender),
+                        )
+                      : Image.network(
+                          outfit.imageUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Center(
+                            child: Icon(Icons.checkroom, size: 36, color: AppColors.accentLavender),
+                          ),
+                        ),
                 ),
               ),
             ),
             Padding(
               padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    outfit.name,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  if (outfit.tags.isNotEmpty)
-                    Text(
-                      outfit.tags.first,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11),
+              child: Text(
+                outfit.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
-                ],
               ),
             ),
           ],

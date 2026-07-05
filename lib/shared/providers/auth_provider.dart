@@ -38,7 +38,14 @@ class AuthService {
   /// exchange it for a Firebase credential.
   Future<UserCredential> signInWithGoogle() async {
     if (kIsWeb) {
-      return _auth.signInWithPopup(GoogleAuthProvider());
+      // Without this, Google silently reuses whichever account already has
+      // an active session in the browser and skips the account picker
+      // entirely — so signing out and tapping "Continue with Google"
+      // again just re-signs-in as the same account instead of letting the
+      // user pick a different one.
+      final provider = GoogleAuthProvider()
+        ..setCustomParameters({'prompt': 'select_account'});
+      return _auth.signInWithPopup(provider);
     }
 
     final googleUser = await GoogleSignIn().signIn();

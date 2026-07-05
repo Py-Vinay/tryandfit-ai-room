@@ -5,6 +5,8 @@ import '../models/user_model.dart';
 import '../models/tryon_result.dart';
 import '../models/credit_transaction.dart';
 import '../models/my_outfit.dart';
+import '../models/outfit.dart';
+import '../models/outfit_category.dart';
 import '../../core/constants/app_constants.dart';
 
 class FirestoreService {
@@ -14,6 +16,7 @@ class FirestoreService {
   CollectionReference get _history => _db.collection('tryOnHistory');
   CollectionReference get _ledger => _db.collection('creditLedger');
   CollectionReference get _myOutfits => _db.collection('myOutfits');
+  CollectionReference get _catalog => _db.collection('outfitCatalog');
 
   Stream<UserModel?> userStream(String uid) {
     return _userDoc(uid).snapshots().map((snap) {
@@ -242,6 +245,53 @@ class FirestoreService {
 
   Future<void> renameMyOutfit(String docId, String name) async {
     await _myOutfits.doc(docId).update({'name': name});
+  }
+
+  /// Live stream over the shared, admin-managed catalog — every signed-in
+  /// user can read it, but only `AppConfig.developerEmail` can write to it
+  /// (enforced in firestore.rules, not just the client-side menu gate).
+  Stream<List<Outfit>> outfitCatalogStream() {
+    return _catalog.orderBy('createdAt', descending: true).snapshots().map(
+        (snap) => snap.docs
+            .map((doc) => Outfit.fromMap(
+                Map<String, dynamic>.from(doc.data() as Map), doc.id))
+            .toList());
+  }
+
+  Future<void> addCatalogOutfit({
+    required String name,
+    required OutfitCategory category,
+    required String imageUrl,
+    String? affiliateLink,
+  }) async {
+    await _catalog.add({
+      'name': name,
+      'category': category.key,
+      'imageUrl': imageUrl,
+      'affiliateLink': affiliateLink,
+      'tags': const [],
+      'isFeatured': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> updateCatalogOutfit(
+    String docId, {
+    required String name,
+    required OutfitCategory category,
+    required String imageUrl,
+    String? affiliateLink,
+  }) async {
+    await _catalog.doc(docId).update({
+      'name': name,
+      'category': category.key,
+      'imageUrl': imageUrl,
+      'affiliateLink': affiliateLink,
+    });
+  }
+
+  Future<void> deleteCatalogOutfit(String docId) async {
+    await _catalog.doc(docId).delete();
   }
 
   Stream<List<MyOutfit>> myOutfitsStream(String uid) {

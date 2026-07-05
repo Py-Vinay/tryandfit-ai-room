@@ -18,6 +18,10 @@ import '../../features/credits/screens/purchase_history_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
 import '../../features/profile/screens/saved_looks_screen.dart';
 import '../../features/history/screens/history_screen.dart';
+import '../../features/developer/screens/developer_screen.dart';
+import '../../features/developer/screens/catalog_editor_screen.dart';
+import '../../core/constants/app_constants.dart';
+import '../../shared/models/outfit.dart';
 
 /// Single source of truth for app navigation. Using go_router (rather
 /// than raw Navigator.push) gives every screen a real URL-like path,
@@ -37,9 +41,15 @@ final appRouter = GoRouter(
   refreshListenable:
       GoRouterRefreshStream(FirebaseAuth.instance.authStateChanges()),
   redirect: (context, state) {
-    final isSignedIn = FirebaseAuth.instance.currentUser != null;
+    final user = FirebaseAuth.instance.currentUser;
+    final isSignedIn = user != null;
     final isPublicRoute = _publicRoutes.contains(state.matchedLocation);
     if (!isSignedIn && !isPublicRoute) return AppRoutes.onboarding;
+
+    final isDeveloperRoute = state.matchedLocation.startsWith(AppRoutes.developer);
+    if (isDeveloperRoute && user?.email != AppConfig.developerEmail) {
+      return AppRoutes.home;
+    }
     return null;
   },
   routes: [
@@ -103,6 +113,15 @@ final appRouter = GoRouter(
     GoRoute(
       path: AppRoutes.savedLooks,
       builder: (context, state) => const SavedLooksScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.developer,
+      builder: (context, state) => const DeveloperScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.catalogEditor,
+      builder: (context, state) =>
+          CatalogEditorScreen(existing: state.extra as Outfit?),
     ),
   ],
 );

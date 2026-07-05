@@ -157,6 +157,12 @@ class ProfileScreen extends ConsumerWidget {
               label: 'Privacy policy',
               onTap: () => _showPrivacyPolicyPlaceholder(context),
             ),
+            if (email == AppConfig.developerEmail)
+              _MenuRow(
+                icon: Icons.code,
+                label: 'Developer',
+                onTap: () => context.push(AppRoutes.developer),
+              ),
             _MenuRow(
               icon: Icons.logout,
               label: 'Sign out',

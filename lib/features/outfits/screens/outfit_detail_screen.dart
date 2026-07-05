@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/models/ai_outfit_description.dart';
@@ -42,6 +43,21 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
 
   String get _name => widget.args.outfit?.name ?? widget.args.myOutfit!.name;
 
+  /// Only catalog outfits can have an affiliate link (see the Developer
+  /// screen) — personal outfits are never products, so no lookup there.
+  String? get _affiliateLink => widget.args.outfit?.affiliateLink;
+
+  Future<void> _openAffiliateLink(BuildContext context) async {
+    final link = _affiliateLink;
+    if (link == null || link.isEmpty) return;
+    final launched = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open that link')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -62,6 +78,17 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
                 children: [
                   Expanded(child: _buildPreview(context)),
                   const SizedBox(height: AppSpacing.xl),
+                  if (_affiliateLink != null && _affiliateLink!.isNotEmpty) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openAffiliateLink(context),
+                        icon: const Icon(Icons.shopping_bag_outlined, size: 18),
+                        label: const Text('Buy this'),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -98,6 +125,8 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
       }
     }
 
+    final catalogImageUrl = catalogOutfit?.imageUrl;
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -113,7 +142,20 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
                 width: double.infinity,
               ),
             )
-          : Center(
+          : catalogImageUrl != null && catalogImageUrl.isNotEmpty
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  child: Image.network(
+                    catalogImageUrl,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.broken_image_outlined,
+                          size: 48, color: AppColors.accentLavender),
+                    ),
+                  ),
+                )
+              : Center(
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.xl),
                 child: Column(

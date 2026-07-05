@@ -4,6 +4,7 @@ import 'outfit_category.dart';
 /// These are the pre-made, browsable outfits shown on the catalog
 /// screen — distinct from AiOutfitDescription, which is free-text the
 /// user types themselves rather than picking from a curated set.
+/// Managed via the hidden Developer screen (see `AppConfig.developerEmail`).
 class Outfit {
   const Outfit({
     required this.id,
@@ -12,6 +13,7 @@ class Outfit {
     required this.category,
     this.tags = const [],
     this.isFeatured = false,
+    this.affiliateLink,
   });
 
   final String id;
@@ -21,6 +23,11 @@ class Outfit {
   final List<String> tags;
   final bool isFeatured;
 
+  /// Set when this catalog item links to a real product (e.g. a Myntra
+  /// listing) — the "Buy this" affiliate link, entered by hand via the
+  /// Developer screen until a real feed integration exists.
+  final String? affiliateLink;
+
   factory Outfit.fromMap(Map<String, dynamic> map, String id) {
     return Outfit(
       id: id,
@@ -29,6 +36,7 @@ class Outfit {
       category: OutfitCategoryX.fromKey(map['category'] as String? ?? 'top_wear'),
       tags: (map['tags'] as List?)?.map((e) => e.toString()).toList() ?? const [],
       isFeatured: map['isFeatured'] as bool? ?? false,
+      affiliateLink: map['affiliateLink'] as String?,
     );
   }
 
@@ -39,6 +47,7 @@ class Outfit {
       'category': category.key,
       'tags': tags,
       'isFeatured': isFeatured,
+      'affiliateLink': affiliateLink,
     };
   }
 }

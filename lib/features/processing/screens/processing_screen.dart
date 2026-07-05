@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
@@ -61,6 +62,7 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
       // Step 1 — upload outfit photo if camera/gallery source
       String? outfitPhotoUrl;
       Uint8List? outfitBytes;
+      String? fetchedOutfitMimeType;
       if (session.outfitSource == OutfitSource.camera ||
           session.outfitSource == OutfitSource.gallery) {
         outfitBytes = session.outfitPhotoBytes ??
@@ -73,6 +75,29 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
       } else if (session.outfitSource == OutfitSource.catalog &&
           (session.selectedOutfit?.imageUrl.isNotEmpty ?? false)) {
         outfitPhotoUrl = session.selectedOutfit!.imageUrl;
+        // Catalog outfits can now have a real product photo (added via
+        // the Developer screen) — fetch it so Gemini gets the actual
+        // swap prompt with a reference image, instead of silently
+        // falling back to the much weaker text-only description path
+        // (the only option back when catalog entries were placeholder-
+        // only with no real photo — that fallback is why a real photo's
+        // exact color/collar style wasn't being reproduced). If the
+        // fetch fails for any reason (dead link, CORS on that specific
+        // host, network hiccup), fall back to the description path
+        // rather than failing the whole generation.
+        try {
+          final response = await http.get(Uri.parse(outfitPhotoUrl));
+          if (response.statusCode == 200) {
+            outfitBytes = response.bodyBytes;
+            // Strip any "; charset=..." suffix some CDNs add — Gemini's
+            // InlineDataPart wants a bare mime type like "image/jpeg".
+            fetchedOutfitMimeType = response.headers['content-type']?.split(';').first.trim();
+          } else {
+            debugPrint('[ProcessingScreen] catalog image fetch returned ${response.statusCode}');
+          }
+        } catch (e) {
+          debugPrint('[ProcessingScreen] catalog image fetch failed: $e');
+        }
       }
 
       if (!mounted) return;
@@ -115,9 +140,10 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
             : session.userPhotoMimeType,
         outfitPhotoBytes: outfitBytes,
         outfitImageName: outfitBytes != null ? outfitImageName : null,
-        outfitPhotoMimeType: session.outfitPhotoBytes != null
-            ? 'image/jpeg'
-            : session.outfitPhotoMimeType,
+        outfitPhotoMimeType: fetchedOutfitMimeType ??
+            (session.outfitPhotoBytes != null
+                ? 'image/jpeg'
+                : session.outfitPhotoMimeType),
         aiDescription: session.aiDescription,
         outfitSource: session.outfitSource,
         outfitName: session.selectedOutfit?.name,

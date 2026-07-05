@@ -78,13 +78,15 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // outfitCatalog/{docId} — not live yet (my_outfits_screen.dart still
-    // merges in placeholder local data for the shared catalog half of the
-    // collection), but rule is ready for when it is: public read-only, no
-    // client writes (managed via Firebase Console or a future admin tool).
+    // outfitCatalog/{docId} — shared, admin-managed catalog. Every
+    // signed-in user can read it; only the app's own developer account can
+    // write to it, via the hidden Developer screen (AppConfig.developerEmail
+    // — this rule is the real security boundary, the client-side menu
+    // gate is just about not showing the menu item to anyone else).
     match /outfitCatalog/{docId} {
       allow read: if request.auth != null;
-      allow write: if false;
+      allow write: if request.auth != null
+        && request.auth.token.email == 'vinayverma6230@gmail.com';
     }
 
     // myOutfits/{docId} — one doc per outfit a user has captured,

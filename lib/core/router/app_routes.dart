@@ -22,4 +22,7 @@ class AppRoutes {
   static const history = '/history';
   static const purchaseHistory = '/purchase-history';
   static const savedLooks = '/saved-looks';
+
+  static const developer = '/developer';
+  static const catalogEditor = '/developer/editor';
 }
