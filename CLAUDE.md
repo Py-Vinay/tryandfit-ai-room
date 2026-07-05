@@ -247,7 +247,67 @@ but is NOT used for the immediate result display.
 - `myOutfits/{docId}` — userId, name, source (camera/gallery/aiDescribed),
   photoBase64 (null for aiDescribed), aiDescriptionMap (null otherwise),
   createdAt. Added 2026-07-05, see "Outfit Collection redesign" below.
+- `outfitCatalog/{docId}` — name, category, imageUrl, affiliateLink,
+  tags, isFeatured, createdAt. Now a REAL collection (added 2026-07-05,
+  see "Developer Mode" below) — write-restricted to
+  `AppConfig.developerEmail` only, public read.
+- `appConfig/analytics` — single doc, `estimatedCostPerGenerationUsd`.
+  Read/write restricted to `AppConfig.developerEmail`.
 - Models in `lib/shared/models/` map to/from these docs.
+
+## Developer Mode (2026-07-05)
+
+Hidden section for `AppConfig.developerEmail` only
+(`vinayverma6230@gmail.com`) — Profile screen shows a "Developer" menu
+item only for this signed-in email, and both the go_router redirect and
+Firestore rules independently enforce the same restriction server-side
+(the hidden menu item is not the real security boundary).
+
+- **Catalog tab** (`lib/features/developer/screens/developer_screen.dart`
+  + `catalog_editor_screen.dart`) — add/edit/delete real `outfitCatalog`
+  entries by hand: name, category, a pasted product image URL (not an
+  upload — keeps full retailer-CDN quality and avoids Firestore's 1MB
+  doc limit), optional affiliate link. This is the real implementation
+  of the outfit catalog — `my_outfits_screen.dart`'s Catalog tab now
+  streams from this collection instead of a hardcoded placeholder list.
+- **Analytics tab** (`lib/features/developer/screens/analytics_screen.dart`)
+  — real-data usage metrics: total/completed try-ons, signups, credits
+  given away, try-ons/signups by day (last 7), most tried-on outfits.
+  One editable "estimated cost per generation" (USD) — explicitly a
+  manual estimate, multiplied by try-on count. **No real Google Cloud
+  Billing integration exists** — showing actual Storage/Gemini API costs
+  was discussed and explicitly deferred (needs Cloud Billing Export to
+  BigQuery + a secure backend, blocked on the same broken-CLI/no-Cloud-
+  Functions gap as purchase verification). Revenue/margin/profit are
+  deliberately not shown — in-app purchases are still a no-op placeholder.
+- **Amazon Associates affiliate links** — user has a real Amazon
+  Associates account (`tryandfitapp-20`), gets affiliate links via the
+  SiteStripe "Get Link" toolbar on any product page, pastes them into the
+  Catalog editor's affiliate-link field. An earlier plan to use Admitad +
+  a Myntra product feed was superseded by this simpler manual-entry
+  approach — Admitad/live-feed integration is a possible future upgrade,
+  not an active task.
+- **Real pipeline bug found via catalog testing**: `processing_screen.dart`
+  never sent a catalog outfit's actual photo to Gemini — only its name as
+  text (fine when catalog was placeholder-only, wrong once real product
+  photos existed, since the swap prompt is far more accurate than the
+  text-description fallback). Fixed by fetching the image's bytes via
+  `http.get()` and routing through the same swap prompt as camera/gallery
+  outfits. **Any new outfit source with a real photo URL must use this
+  same bytes-fetch pattern** — easy to regress back to the weak
+  text-only path if skipped.
+- `_buildSwapPrompt()` now also explicitly preserves left-right placement
+  of logos/pockets (a mirrored-logo symptom appeared once the photo swap
+  above started actually running for catalog items).
+- **Flutter Web gotchas hit while building this** (all confined to the
+  Developer screens, watch for the same patterns elsewhere): mutating a
+  `TextEditingController.text` inside `build()` can cascade into
+  mouse-tracker assertion storms — use a plain dialog with its own
+  controller instead; a `GridView` nested inside a `ListView` can throw
+  layout assertions on web — prefer plain `Row`/`Expanded` for small
+  fixed-count grids; a `ListTile` wrapped in a colored `Container`
+  (`DecoratedBox`) throws an assertion — wrap it in `Material` instead,
+  since `ListTile` paints its ink/background onto the nearest `Material`.
 
 ## Outfit Collection redesign (2026-07-05)
 
@@ -331,53 +391,42 @@ Replaced with a proper collection model:
   wear, Footwear, Jacket/coat, Headwear, Eyewear, Accessories, Jewelry.
 
 ## Known gaps / pending work (priority order)
-1. **Android device connection blocked (2026-07-05)** — trying to test on
-   the physical device hit a Windows "USB device malfunctioned" error;
-   `adb devices` (full path `C:\Users\HP\AppData\Local\Android\Sdk\
-   platform-tools\adb.exe`, not on the Bash tool's PATH) shows nothing
-   connected at all, not even "unauthorized". Hardware/driver issue, not
-   a code issue — was mid-troubleshooting (try a different USB cable
-   first — the most likely cause of that exact error — then a different
-   port, preferably a rear/motherboard one not a hub) when the session
-   ended. Resume here first next session.
-2. **Test the Outfit Collection redesign + native "Save to phone" on
-   Android** — both are code-complete and web-confirmed only. Blocked on
-   #1. Device id previously used: `RZ8R41FZ1FZ` (Samsung SM-M315F) — may
-   have changed, re-check with `flutter devices` once reconnected.
-3. **Marketplace/affiliate tab (Admitad + Myntra)** — discussed
-   2026-07-05, no code written. Idea: search tab pulling real outfit
-   products (images/prices) via an affiliate network, "Try On" + "Buy
-   this" buttons, "Buy this" opens an affiliate deep link (commission
-   paid directly to the user by the affiliate program, not something the
-   app needs to handle). Ruled out Amazon PA-API (revokes access without
-   3 sales/180 days) and Flipkart (more gated/less documented) as first
-   choices. Landed on Admitad for **Myntra** access specifically (fashion-
-   specific, faster/easier approval than Amazon). Affiliate networks like
-   this give a **product feed** (synced periodically, indexed in-house),
-   not a live search API — plan is to index the feed in Firestore and
-   search over that, with "Buy this" using the deep link already in each
-   feed entry. **User is applying for an Admitad publisher account next**
-   — resume once they have real API credentials. Would also become the
-   real implementation of the `outfitCatalog` collection below (#4).
-4. **Firebase Functions for purchase verification** — the credits-purchase
+1. **Resume Android testing (in progress as of 2026-07-05)** — the earlier
+   "USB device malfunctioned" hardware issue resolved itself on a later
+   reconnect (same cable), `adb devices -l` now shows `RZ8R41FZ1FZ`
+   cleanly. App built and installed successfully via `flutter run -d
+   RZ8R41FZ1FZ`; user signed in and started testing New Try-On → Outfit
+   Collection → Try On on-device, but disconnected before finishing.
+   Resume here: re-run `flutter run -d RZ8R41FZ1FZ` (device id may have
+   changed, re-check with `flutter devices`) and continue the test pass,
+   including native "Save to phone" (still never tested natively) and a
+   general check of the whole Outfit Collection redesign on Android
+   (web-only confirmed so far).
+2. **Google Cloud Billing integration + timeseries chart** — discussed
+   2026-07-05, explicitly deferred by the user ("keep it aside for
+   later"). Real Storage/Gemini API cost data needs Cloud Billing Export
+   to BigQuery plus a secure backend to query it (calling Billing APIs
+   directly from the Flutter client would expose sensitive billing
+   access) — blocked on the same broken-CLI/no-Cloud-Functions gap as
+   purchase verification below. A real timeseries chart of already-
+   tracked usage data (try-ons/day, estimated cost/day) would need a new
+   charting library dependency — also not yet added.
+3. **Firebase Functions for purchase verification** — the credits-purchase
    flow (`addCredits` in `firestore_service.dart`) has no server-side
    receipt verification; Firestore rules only bound the credits delta to
-   known pack amounts, they can't confirm a real purchase happened.
-5. **Outfit Catalog** — still hardcoded placeholder data in
-   `my_outfits_screen.dart`'s Catalog tab. Likely future path: the
-   Admitad/Myntra marketplace work above, rather than a separate
-   `outfitCatalog` collection built independently.
-6. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
+   known pack amounts, they can't confirm a real purchase happened. Would
+   also unblock #2 above.
+4. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
    purchase handler is a no-op placeholder (client writes credits directly
-   in "test mode" — see gap #4 above).
-7. **Verify Purchase History screen** — code is written (see Resolved
+   in "test mode" — see gap #3 above).
+5. **Verify Purchase History screen** — code is written (see Resolved
    section below), Firestore index created, but the user hasn't yet
    explicitly confirmed the screen renders correctly end-to-end. Don't
    assume done — ask/check before building on top of it.
-8. **Settings menu item** — the only remaining no-op `_MenuRow` on the
+6. **Settings menu item** — the only remaining no-op `_MenuRow` on the
    Profile screen (`onTap: () {}`); scope undefined — no decisions made
    yet about what settings this app should even have.
-9. **Compress/resize uploaded photos before sending to Gemini/Storage** —
+7. **Compress/resize uploaded photos before sending to Gemini/Storage** —
    discussed 2026-07-04, deferred. `image_picker`'s `imageQuality` is a
    no-op on Flutter Web (see AI Try-On mimeType bug above), so this needs
    its own resize/re-encode step (e.g. `image` package or canvas-based
@@ -530,6 +579,22 @@ process-by-process.
 - `firebase_ai` v3.x requires `firebase_core ^4.0.0` which is incompatible
   with current `firebase_core ^3.6.0` constraints — do not try to upgrade
   `firebase_ai` past `^2.3.0` without also upgrading all Firebase packages.
+- **This machine runs low on memory during long dev sessions, and it can
+  look exactly like a code bug.** Reconfirmed 2026-07-05: many
+  `flutter run`/preview restarts in one session left 32+ Chrome processes
+  and dozens of orphaned `dart`/`dartaotruntime`/`dartvm` processes,
+  memory at 90% used — and Flutter Web started throwing inconsistent
+  rendering errors (assertion failures, "Unexpected null value") that
+  reproduced identically on a completely untouched screen right after a
+  fresh boot, proving it wasn't the specific widget code being tested.
+  Quick fix, no restart needed: `Get-Process | Where-Object {
+  $_.ProcessName -match '^dart$|^dartvm$|^dartaotruntime$' } |
+  Stop-Process -Force` frees memory immediately. **If Flutter Web errors
+  look bizarre or inconsistent across unrelated screens, check memory
+  first** (`(Get-Counter '\Memory\Available MBytes').CounterSamples.CookedValue`)
+  before debugging the widget code — and avoid repeatedly restarting the
+  preview browser to "reproduce" an issue, since that adds to the exact
+  pressure causing it.
 
 ## How to talk to this user
 - Keep explanations short, simple, step-by-step. Don't jump ahead.
