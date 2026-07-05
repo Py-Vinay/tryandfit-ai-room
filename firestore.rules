@@ -43,7 +43,7 @@ service cloud.firestore {
       // fully requires verifying purchases server-side.
       allow update: if isOwner(uid)
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['displayName', 'photoUrl', 'credits'])
+             .hasOnly(['displayName', 'photoUrl', 'credits', 'defaultPhotoBase64'])
         && (
              request.resource.data.credits == resource.data.credits
              || request.resource.data.credits == resource.data.credits - 1
@@ -78,13 +78,31 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // outfitCatalog/{docId} — not live yet (outfit_catalog_screen.dart
-    // still uses placeholder local data), but rule is ready for when it
-    // is: public read-only, no client writes (managed via Firebase
-    // Console or a future admin tool).
+    // outfitCatalog/{docId} — not live yet (my_outfits_screen.dart still
+    // merges in placeholder local data for the shared catalog half of the
+    // collection), but rule is ready for when it is: public read-only, no
+    // client writes (managed via Firebase Console or a future admin tool).
     match /outfitCatalog/{docId} {
       allow read: if request.auth != null;
       allow write: if false;
+    }
+
+    // myOutfits/{docId} — one doc per outfit a user has captured,
+    // uploaded, or described into their own personal collection.
+    match /myOutfits/{docId} {
+      allow read: if isOwner(resource.data.userId);
+      allow create: if isOwner(request.resource.data.userId)
+        && request.resource.data.keys().hasOnly([
+             'userId', 'name', 'source', 'photoBase64', 'aiDescriptionMap', 'createdAt'
+           ]);
+
+      // Nothing in the app edits an existing outfit's photo/description
+      // after creation — only a rename would ever be legal here.
+      allow update: if isOwner(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
+
+      allow delete: if isOwner(resource.data.userId);
     }
 
     // Deny everything else by default.

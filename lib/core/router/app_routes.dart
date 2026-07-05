@@ -11,7 +11,8 @@ class AppRoutes {
   static const camera = '/camera';
   static const outfitSourcePicker = '/outfit-source';
   static const aiDescribeOutfit = '/outfit-source/describe';
-  static const outfitCatalog = '/outfit-source/catalog';
+  static const myOutfits = '/my-outfits';
+  static const outfitDetail = '/my-outfits/detail';
 
   static const processing = '/processing';
   static const result = '/result';

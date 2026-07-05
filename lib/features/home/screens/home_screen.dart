@@ -228,7 +228,7 @@ class _TrendingChipsRow extends StatelessWidget {
         itemBuilder: (context, index) {
           final isFirst = index == 0;
           return GestureDetector(
-            onTap: () => context.go(AppRoutes.outfitCatalog),
+            onTap: () => context.go(AppRoutes.myOutfits),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
               decoration: BoxDecoration(

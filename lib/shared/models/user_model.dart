@@ -10,6 +10,7 @@ class UserModel {
     required this.createdAt,
     this.isSubscribed = false,
     this.subscriptionExpiresAt,
+    this.defaultPhotoBase64,
   });
 
   final String uid;
@@ -18,6 +19,14 @@ class UserModel {
   final String? photoUrl;
   final int credits;
   final DateTime createdAt;
+
+  /// Base64-encoded JPEG of the user's own photo, saved the first time
+  /// it's needed for a try-on (see OutfitDetailScreen) and reused for
+  /// every try-on after that unless the user picks a fresh photo instead.
+  /// Stored directly in Firestore rather than as a Storage URL since
+  /// Flutter Web can't re-fetch Storage bytes across sessions (CORS) —
+  /// see CLAUDE.md.
+  final String? defaultPhotoBase64;
 
   /// True while an active "unlimited" subscription covers this user —
   /// when true, the credits screens should show "unlimited" instead of
@@ -35,6 +44,7 @@ class UserModel {
       createdAt: _parseDate(map['createdAt']) ?? DateTime.now(),
       isSubscribed: map['isSubscribed'] as bool? ?? false,
       subscriptionExpiresAt: _parseDate(map['subscriptionExpiresAt']),
+      defaultPhotoBase64: map['defaultPhotoBase64'] as String?,
     );
   }
 
@@ -47,6 +57,7 @@ class UserModel {
       'createdAt': createdAt.toIso8601String(),
       'isSubscribed': isSubscribed,
       'subscriptionExpiresAt': subscriptionExpiresAt?.toIso8601String(),
+      'defaultPhotoBase64': defaultPhotoBase64,
     };
   }
 
@@ -56,6 +67,7 @@ class UserModel {
     int? credits,
     bool? isSubscribed,
     DateTime? subscriptionExpiresAt,
+    String? defaultPhotoBase64,
   }) {
     return UserModel(
       uid: uid,
@@ -66,6 +78,7 @@ class UserModel {
       createdAt: createdAt,
       isSubscribed: isSubscribed ?? this.isSubscribed,
       subscriptionExpiresAt: subscriptionExpiresAt ?? this.subscriptionExpiresAt,
+      defaultPhotoBase64: defaultPhotoBase64 ?? this.defaultPhotoBase64,
     );
   }
 

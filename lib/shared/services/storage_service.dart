@@ -15,9 +15,20 @@ class StorageService {
     required String filename,
     required String sessionId,
   }) async {
+    final bytes = await XFile(localPath).readAsBytes();
+    return uploadBytes(bytes: bytes, filename: filename, sessionId: sessionId);
+  }
+
+  /// Uploads already-in-memory photo bytes (e.g. a decoded default photo
+  /// or saved outfit photo) — same destination shape as [uploadPhoto],
+  /// for callers that already have bytes and don't need a file re-read.
+  Future<String> uploadBytes({
+    required Uint8List bytes,
+    required String filename,
+    required String sessionId,
+  }) async {
     final uid = _auth.currentUser?.uid ?? 'guest';
     final ref = _storage.ref('tryons/$uid/$sessionId/$filename.jpg');
-    final bytes = await XFile(localPath).readAsBytes();
     final snapshot = await ref.putData(
       bytes,
       SettableMetadata(contentType: 'image/jpeg'),

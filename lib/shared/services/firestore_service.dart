@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/user_model.dart';
 import '../models/tryon_result.dart';
 import '../models/credit_transaction.dart';
+import '../models/my_outfit.dart';
 import '../../core/constants/app_constants.dart';
 
 class FirestoreService {
@@ -12,6 +13,7 @@ class FirestoreService {
   DocumentReference _userDoc(String uid) => _db.collection('users').doc(uid);
   CollectionReference get _history => _db.collection('tryOnHistory');
   CollectionReference get _ledger => _db.collection('creditLedger');
+  CollectionReference get _myOutfits => _db.collection('myOutfits');
 
   Stream<UserModel?> userStream(String uid) {
     return _userDoc(uid).snapshots().map((snap) {
@@ -210,6 +212,48 @@ class FirestoreService {
         .where('isSaved', isEqualTo: true)
         .snapshots()
         .map((snap) => snap.docs.length);
+  }
+
+  Future<void> setDefaultPhoto(String uid, String base64) async {
+    await _userDoc(uid).update({'defaultPhotoBase64': base64});
+  }
+
+  Future<String> addMyOutfit({
+    required String uid,
+    required String name,
+    required MyOutfitSource source,
+    String? photoBase64,
+    Map<String, String>? aiDescriptionMap,
+  }) async {
+    final doc = await _myOutfits.add({
+      'userId': uid,
+      'name': name,
+      'source': source.name,
+      'photoBase64': photoBase64,
+      'aiDescriptionMap': aiDescriptionMap,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    return doc.id;
+  }
+
+  Future<void> deleteMyOutfit(String docId) async {
+    await _myOutfits.doc(docId).delete();
+  }
+
+  Future<void> renameMyOutfit(String docId, String name) async {
+    await _myOutfits.doc(docId).update({'name': name});
+  }
+
+  Stream<List<MyOutfit>> myOutfitsStream(String uid) {
+    return _myOutfits
+        .where('userId', isEqualTo: uid)
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map((snap) => snap.docs.map((doc) {
+              final data = Map<String, dynamic>.from(doc.data() as Map);
+              _convertTimestamps(data);
+              return MyOutfit.fromMap(data, doc.id);
+            }).toList());
   }
 
   void _convertTimestamps(Map<String, dynamic> data) {

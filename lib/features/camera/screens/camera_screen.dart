@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,14 +6,17 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/providers/tryon_session_provider.dart';
+import '../../../shared/utils/image_utils.dart';
+import '../../../shared/widgets/source_card.dart';
+import '../../../shared/widgets/upload_progress_overlay.dart';
 
-/// Captures the USER's own photo (the body the outfit gets applied
-/// to) — distinct from the outfit photo captured later in the flow
-/// if the person picks the "Take a photo" outfit source. Using
-/// image_picker rather than the lower-level `camera` package for the
-/// MVP: it gives both camera + gallery access with native permission
-/// dialogs handled for us, at the cost of not having a custom in-app
-/// viewfinder overlay. See pubspec dependency notes.
+/// Captures the USER's own photo for a fresh try-on session — reached
+/// from Home's "New try-on" button. Uses the same card-list look as the
+/// Add an Outfit screen for visual consistency between the two "pick a
+/// photo source" moments in the app. The photo becomes this session's
+/// photo via `setFreshUserPhoto`, which marks it as just-provided so the
+/// very next Try On tap (on whichever outfit is picked next) uses it
+/// directly with no re-prompt — see TryOnSessionState.justCapturedUserPhoto.
 class CameraScreen extends ConsumerStatefulWidget {
   const CameraScreen({super.key});
 
@@ -22,15 +26,38 @@ class CameraScreen extends ConsumerStatefulWidget {
 
 class _CameraScreenState extends ConsumerState<CameraScreen> {
   bool _isCapturing = false;
+  String _statusMessage = '';
 
   Future<void> _capture(ImageSource source) async {
-    setState(() => _isCapturing = true);
+    setState(() {
+      _isCapturing = true;
+      _statusMessage = 'Preparing your photo…';
+    });
     try {
       final picker = ImagePicker();
       final file = await picker.pickImage(source: source, imageQuality: 90);
       if (file == null) return;
-      ref.read(tryOnSessionProvider.notifier).setUserPhoto(file.path, file.mimeType);
-      if (mounted) context.go(AppRoutes.outfitSourcePicker);
+
+      final rawBytes = await file.readAsBytes();
+      if (!mounted) return;
+      final base64Photo = generateStorableImageBase64(rawBytes);
+      if (base64Photo == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't read that photo. Please try another one.")),
+        );
+        return;
+      }
+
+      ref.read(tryOnSessionProvider.notifier).setFreshUserPhoto(base64Decode(base64Photo));
+
+      if (mounted) context.go(AppRoutes.myOutfits);
+    } catch (e) {
+      debugPrint('[CameraScreen] _capture failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Something went wrong: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isCapturing = false);
     }
@@ -39,123 +66,48 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.surfaceSunken,
       appBar: AppBar(
-        backgroundColor: AppColors.surfaceSunken,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => context.go(AppRoutes.home),
         ),
-        title: const Text('Take your photo'),
+        title: const Text('Add your photo'),
       ),
       body: SafeArea(
-        child: Column(
+        child: Stack(
           children: [
-            Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 150,
-                      height: 240,
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: AppColors.accentLight.withValues(alpha: 0.5),
-                          width: 2,
-                        ),
-                        borderRadius: BorderRadius.circular(70),
-                      ),
-                      child: Icon(
-                        Icons.person_outline,
-                        size: 64,
-                        color: AppColors.accentLight.withValues(alpha: 0.4),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxxl),
-                      child: Text(
-                        'Stand straight with your full body visible, centered in the guide',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xl,
-                vertical: AppSpacing.xl,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _SideButton(
+                  Text(
+                    'Choose how you\'d like to add your photo for this try-on',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  SourceCard(
+                    icon: Icons.camera_alt_outlined,
+                    title: 'Take a photo',
+                    subtitle: 'Stand straight with your full body visible',
+                    enabled: !_isCapturing,
+                    onTap: () => _capture(ImageSource.camera),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  SourceCard(
                     icon: Icons.photo_outlined,
-                    label: 'Gallery',
-                    onTap: _isCapturing ? null : () => _capture(ImageSource.gallery),
-                  ),
-                  GestureDetector(
-                    onTap: _isCapturing ? null : () => _capture(ImageSource.camera),
-                    child: Container(
-                      width: 72,
-                      height: 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white,
-                        border: Border.all(color: AppColors.border, width: 4),
-                      ),
-                      child: _isCapturing
-                          ? const Padding(
-                              padding: EdgeInsets.all(20),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.accent,
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                  const _SideButton(
-                    icon: Icons.cameraswitch_outlined,
-                    label: 'Flip',
-                    onTap: null,
+                    title: 'Choose from gallery',
+                    subtitle: 'Upload an existing photo of yourself',
+                    enabled: !_isCapturing,
+                    onTap: () => _capture(ImageSource.gallery),
                   ),
                 ],
               ),
             ),
+            if (_isCapturing) UploadProgressOverlay(message: _statusMessage),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SideButton extends StatelessWidget {
-  const _SideButton({required this.icon, required this.label, this.onTap});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        IconButton(
-          onPressed: onTap,
-          icon: Icon(icon),
-          style: IconButton.styleFrom(
-            backgroundColor: AppColors.surfaceElevated,
-            fixedSize: const Size(48, 48),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-      ],
     );
   }
 }

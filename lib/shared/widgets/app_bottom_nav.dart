@@ -3,9 +3,10 @@ import 'package:go_router/go_router.dart';
 import '../../core/router/app_routes.dart';
 
 /// Shared bottom nav for the 4 main tab screens (Home, Outfits, Credits,
-/// Profile). "Outfits" here links to the source picker rather than
-/// straight to the catalog, since picking a source (camera/gallery/AI
-/// describe/catalog) is now the entry point per the updated flow.
+/// Profile). "Outfits" links to the Outfit Collection screen — a merged
+/// grid of the catalog and the user's own captured/uploaded/AI-described
+/// outfits. There's no "generate" step reachable directly from this tab;
+/// a try-on only starts from a specific outfit's detail screen.
 class AppBottomNav extends StatelessWidget {
   const AppBottomNav({super.key, required this.currentIndex});
 
@@ -13,7 +14,7 @@ class AppBottomNav extends StatelessWidget {
 
   static const _routes = [
     AppRoutes.home,
-    AppRoutes.outfitSourcePicker,
+    AppRoutes.myOutfits,
     AppRoutes.credits,
     AppRoutes.profile,
   ];

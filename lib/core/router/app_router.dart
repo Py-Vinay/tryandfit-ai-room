@@ -9,7 +9,8 @@ import '../../features/home/screens/home_screen.dart';
 import '../../features/camera/screens/camera_screen.dart';
 import '../../features/outfits/screens/outfit_source_picker_screen.dart';
 import '../../features/outfits/screens/ai_describe_outfit_screen.dart';
-import '../../features/outfits/screens/outfit_catalog_screen.dart';
+import '../../features/outfits/screens/my_outfits_screen.dart';
+import '../../features/outfits/screens/outfit_detail_screen.dart';
 import '../../features/processing/screens/processing_screen.dart';
 import '../../features/result/screens/result_screen.dart';
 import '../../features/credits/screens/credits_screen.dart';
@@ -67,8 +68,13 @@ final appRouter = GoRouter(
       builder: (context, state) => const AiDescribeOutfitScreen(),
     ),
     GoRoute(
-      path: AppRoutes.outfitCatalog,
-      builder: (context, state) => const OutfitCatalogScreen(),
+      path: AppRoutes.myOutfits,
+      builder: (context, state) => const MyOutfitsScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.outfitDetail,
+      builder: (context, state) =>
+          OutfitDetailScreen(args: state.extra as OutfitDetailArgs),
     ),
     GoRoute(
       path: AppRoutes.processing,

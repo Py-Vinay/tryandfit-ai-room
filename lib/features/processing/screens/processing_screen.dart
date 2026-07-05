@@ -42,10 +42,15 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
     const outfitImageName = 'outfit_photo_$photoCounter';
 
     try {
-      // Step 0 — upload user photo
+      // Step 0 — upload user photo. Prefer already-in-memory bytes (set
+      // when the photo came from a default photo or a saved outfit's
+      // base64) over re-reading a picked file's local path — see
+      // TryOnSessionState.userPhotoBytes.
       setState(() => _activeStep = 0);
-      final userPhotoUrl = await storage.uploadPhoto(
-        localPath: session.userPhotoPath!,
+      final userBytes = session.userPhotoBytes ??
+          await XFile(session.userPhotoPath!).readAsBytes();
+      final userPhotoUrl = await storage.uploadBytes(
+        bytes: userBytes,
         filename: userImageName,
         sessionId: sessionId,
       );
@@ -55,10 +60,13 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
 
       // Step 1 — upload outfit photo if camera/gallery source
       String? outfitPhotoUrl;
+      Uint8List? outfitBytes;
       if (session.outfitSource == OutfitSource.camera ||
           session.outfitSource == OutfitSource.gallery) {
-        outfitPhotoUrl = await storage.uploadPhoto(
-          localPath: session.outfitPhotoPath!,
+        outfitBytes = session.outfitPhotoBytes ??
+            await XFile(session.outfitPhotoPath!).readAsBytes();
+        outfitPhotoUrl = await storage.uploadBytes(
+          bytes: outfitBytes,
           filename: outfitImageName,
           sessionId: sessionId,
         );
@@ -77,11 +85,6 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
             outfitPhotoUrl: outfitPhotoUrl,
           );
 
-      // Read bytes from the original local path to avoid browser CORS
-      // when fetching Firebase Storage URLs from Flutter Web. Read once
-      // here so it's available both for the History thumbnail below and
-      // the Gemini call further down.
-      final userBytes = await XFile(session.userPhotoPath!).readAsBytes();
       final userPhotoThumbnailBase64 = generateThumbnailBase64(userBytes);
 
       // Save initial Firestore record (status: pending)
@@ -104,18 +107,17 @@ class _ProcessingScreenState extends ConsumerState<ProcessingScreen> {
       }
 
       // Step 2 — call Gemini to generate the try-on.
-      Uint8List? outfitBytes;
-      if (session.outfitPhotoPath != null) {
-        outfitBytes = await XFile(session.outfitPhotoPath!).readAsBytes();
-      }
-
       final resultBytes = await gemini.generateTryOn(
         userPhotoBytes: userBytes,
         userImageName: userImageName,
-        userPhotoMimeType: session.userPhotoMimeType,
+        userPhotoMimeType: session.userPhotoBytes != null
+            ? 'image/jpeg'
+            : session.userPhotoMimeType,
         outfitPhotoBytes: outfitBytes,
         outfitImageName: outfitBytes != null ? outfitImageName : null,
-        outfitPhotoMimeType: session.outfitPhotoMimeType,
+        outfitPhotoMimeType: session.outfitPhotoBytes != null
+            ? 'image/jpeg'
+            : session.outfitPhotoMimeType,
         aiDescription: session.aiDescription,
         outfitSource: session.outfitSource,
         outfitName: session.selectedOutfit?.name,

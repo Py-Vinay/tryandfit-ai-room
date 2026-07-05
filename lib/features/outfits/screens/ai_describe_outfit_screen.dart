@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/models/ai_outfit_description.dart';
+import '../../../shared/models/my_outfit.dart';
 import '../../../shared/models/outfit_category.dart';
-import '../../../shared/providers/tryon_session_provider.dart';
-import '../../../shared/utils/generation_guard.dart';
+import '../../../shared/providers/auth_provider.dart';
+import '../../../shared/services/firestore_service.dart';
 import '../../../shared/widgets/category_input_field.dart';
 
 /// Local-only state for the in-progress description, separate from
@@ -88,21 +89,31 @@ class AiDescribeOutfitScreen extends ConsumerWidget {
                     child: ElevatedButton.icon(
                       onPressed: isReady
                           ? () async {
-                              if (!await spendCreditOrShowDialog(context, ref)) return;
-                              ref
-                                  .read(tryOnSessionProvider.notifier)
-                                  .updateAiDescription(draft);
-                              if (context.mounted) context.go(AppRoutes.processing);
+                              final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
+                              if (uid == null) return;
+                              final name = draft.filledCategories
+                                  .map((c) => c.label)
+                                  .take(2)
+                                  .join(' + ');
+                              await ref.read(firestoreServiceProvider).addMyOutfit(
+                                    uid: uid,
+                                    name: name.isEmpty ? 'AI described look' : name,
+                                    source: MyOutfitSource.aiDescribed,
+                                    aiDescriptionMap: draft.toMap(),
+                                  );
+                              ref.read(_aiOutfitDraftProvider.notifier).state =
+                                  AiOutfitDescription();
+                              if (context.mounted) context.go(AppRoutes.myOutfits);
                             }
                           : null,
                       icon: const Icon(Icons.auto_awesome, size: 18),
-                      label: const Text('Generate this look'),
+                      label: const Text('Save outfit'),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(
                     isReady
-                        ? '$filledCount ${filledCount == 1 ? "category" : "categories"} selected · uses ${AppConfig.creditsPerGeneration} credit'
+                        ? '$filledCount ${filledCount == 1 ? "category" : "categories"} selected'
                         : 'Fill in at least one category to continue',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

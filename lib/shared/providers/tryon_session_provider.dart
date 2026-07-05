@@ -9,11 +9,14 @@ class TryOnSessionState {
   const TryOnSessionState({
     this.userPhotoPath,
     this.userPhotoMimeType,
+    this.userPhotoBytes,
+    this.justCapturedUserPhoto = false,
     this.outfitSource,
     this.selectedOutfit,
     this.aiDescription,
     this.outfitPhotoPath,
     this.outfitPhotoMimeType,
+    this.outfitPhotoBytes,
     this.userPhotoUrl,
     this.outfitPhotoUrl,
     this.sessionId,
@@ -32,6 +35,24 @@ class TryOnSessionState {
   /// from just the path later on loses this info.
   final String? userPhotoMimeType;
 
+  /// Already-decoded bytes, set instead of [userPhotoPath] when the photo
+  /// came from a default photo or a saved outfit's base64 rather than a
+  /// fresh image_picker pick. When set, takes priority over re-reading
+  /// [userPhotoPath] as a file. Always JPEG-encoded (see
+  /// `generateStorableImageBase64`), so no separate mime type is tracked
+  /// for it — treat it as `image/jpeg`.
+  final Uint8List? userPhotoBytes;
+
+  /// True only for the one Try On attempt right after "New try-on" (Home
+  /// -> Camera). Set by `TryOnSessionNotifier.setFreshUserPhoto` and
+  /// implicitly consumed/cleared the moment an outfit is picked (see
+  /// `_withFreshOutfit`, which never carries it forward) — this makes it
+  /// a true one-shot signal rather than "is any photo currently in
+  /// session memory", which used to also (incorrectly) stay true after
+  /// any earlier completed try-on this session, silently skipping the
+  /// photo prompt for outfits picked directly from the Outfits tab.
+  final bool justCapturedUserPhoto;
+
   final OutfitSource? outfitSource;
 
   /// Set when outfitSource == catalog.
@@ -46,6 +67,11 @@ class TryOnSessionState {
   /// Real MIME type reported by the browser/OS at pick time. See
   /// [userPhotoMimeType] for why this must be captured at pick time.
   final String? outfitPhotoMimeType;
+
+  /// Already-decoded bytes, set instead of [outfitPhotoPath] when the
+  /// outfit photo came from a saved `MyOutfit`'s base64 rather than a
+  /// fresh image_picker pick. Same reasoning as [userPhotoBytes].
+  final Uint8List? outfitPhotoBytes;
 
   /// Firebase Storage download URL — set after upload in processing screen.
   final String? userPhotoUrl;
@@ -68,7 +94,7 @@ class TryOnSessionState {
   /// stream. Set once by `processing_screen.dart` after `saveTryOnResult`.
   final String? resultDocId;
 
-  bool get hasPhoto => userPhotoPath != null;
+  bool get hasPhoto => userPhotoPath != null || userPhotoBytes != null;
 
   bool get isReadyToGenerate {
     if (!hasPhoto) return false;
@@ -79,7 +105,7 @@ class TryOnSessionState {
         return aiDescription?.hasAnyEntry ?? false;
       case OutfitSource.camera:
       case OutfitSource.gallery:
-        return outfitPhotoPath != null;
+        return outfitPhotoPath != null || outfitPhotoBytes != null;
       case null:
         return false;
     }
@@ -88,11 +114,14 @@ class TryOnSessionState {
   TryOnSessionState copyWith({
     String? userPhotoPath,
     String? userPhotoMimeType,
+    Uint8List? userPhotoBytes,
+    bool? justCapturedUserPhoto,
     OutfitSource? outfitSource,
     Outfit? selectedOutfit,
     AiOutfitDescription? aiDescription,
     String? outfitPhotoPath,
     String? outfitPhotoMimeType,
+    Uint8List? outfitPhotoBytes,
     String? userPhotoUrl,
     String? outfitPhotoUrl,
     String? sessionId,
@@ -103,11 +132,14 @@ class TryOnSessionState {
     return TryOnSessionState(
       userPhotoPath: userPhotoPath ?? this.userPhotoPath,
       userPhotoMimeType: userPhotoMimeType ?? this.userPhotoMimeType,
+      userPhotoBytes: userPhotoBytes ?? this.userPhotoBytes,
+      justCapturedUserPhoto: justCapturedUserPhoto ?? this.justCapturedUserPhoto,
       outfitSource: outfitSource ?? this.outfitSource,
       selectedOutfit: selectedOutfit ?? this.selectedOutfit,
       aiDescription: aiDescription ?? this.aiDescription,
       outfitPhotoPath: outfitPhotoPath ?? this.outfitPhotoPath,
       outfitPhotoMimeType: outfitPhotoMimeType ?? this.outfitPhotoMimeType,
+      outfitPhotoBytes: outfitPhotoBytes ?? this.outfitPhotoBytes,
       userPhotoUrl: userPhotoUrl ?? this.userPhotoUrl,
       outfitPhotoUrl: outfitPhotoUrl ?? this.outfitPhotoUrl,
       sessionId: sessionId ?? this.sessionId,
@@ -125,27 +157,68 @@ class TryOnSessionNotifier extends StateNotifier<TryOnSessionState> {
     state = state.copyWith(userPhotoPath: path, userPhotoMimeType: mimeType);
   }
 
+  /// Used when the user's photo comes from decoded base64 (a fresh pick
+  /// made via the Try On flow's own photo prompt) rather than being set
+  /// through [setFreshUserPhoto].
+  void setUserPhotoBytes(Uint8List bytes) {
+    state = state.copyWith(userPhotoBytes: bytes);
+  }
+
+  /// Used specifically by "New try-on" (Home -> Camera) — marks this
+  /// photo as freshly, deliberately provided, so the very next Try On
+  /// tap skips its own photo prompt and uses it directly. See
+  /// [TryOnSessionState.justCapturedUserPhoto].
+  void setFreshUserPhoto(Uint8List bytes) {
+    state = state.copyWith(userPhotoBytes: bytes, justCapturedUserPhoto: true);
+  }
+
   void chooseSource(OutfitSource source) {
     state = state.copyWith(outfitSource: source);
   }
 
+  /// The three outfit-selection methods below (`selectCatalogOutfit`,
+  /// `setOutfitPhotoBytes`, `updateAiDescription`) each build a fresh
+  /// state via this helper rather than `copyWith`, so a leftover value
+  /// from a *previous* outfit pick this session (e.g. an old
+  /// `aiDescription` still set from an earlier AI-described try-on)
+  /// can never leak into a new one — `copyWith`'s `field ?? this.field`
+  /// merge only overwrites what's explicitly passed, so switching outfit
+  /// types without clearing the others previously left stale data behind
+  /// that `GeminiService.generateTryOn` could pick up by mistake (it
+  /// prefers `aiDescription` over `outfitName` whenever the former is
+  /// non-null, regardless of the current outfit source).
+  TryOnSessionState _withFreshOutfit({
+    required OutfitSource outfitSource,
+    Outfit? selectedOutfit,
+    AiOutfitDescription? aiDescription,
+    Uint8List? outfitPhotoBytes,
+  }) {
+    return TryOnSessionState(
+      userPhotoPath: state.userPhotoPath,
+      userPhotoMimeType: state.userPhotoMimeType,
+      userPhotoBytes: state.userPhotoBytes,
+      outfitSource: outfitSource,
+      selectedOutfit: selectedOutfit,
+      aiDescription: aiDescription,
+      outfitPhotoBytes: outfitPhotoBytes,
+    );
+  }
+
   void selectCatalogOutfit(Outfit outfit) {
-    state = state.copyWith(
+    state = _withFreshOutfit(
       outfitSource: OutfitSource.catalog,
       selectedOutfit: outfit,
     );
   }
 
-  void setOutfitPhoto(String path, OutfitSource source, [String? mimeType]) {
-    state = state.copyWith(
-      outfitPhotoPath: path,
-      outfitSource: source,
-      outfitPhotoMimeType: mimeType,
-    );
+  /// Used when the outfit photo comes from a saved `MyOutfit`'s decoded
+  /// base64 rather than a fresh image_picker pick.
+  void setOutfitPhotoBytes(Uint8List bytes, OutfitSource source) {
+    state = _withFreshOutfit(outfitSource: source, outfitPhotoBytes: bytes);
   }
 
   void updateAiDescription(AiOutfitDescription description) {
-    state = state.copyWith(
+    state = _withFreshOutfit(
       outfitSource: OutfitSource.aiDescribed,
       aiDescription: description,
     );

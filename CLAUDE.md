@@ -90,18 +90,30 @@ wired end-to-end:
 
 1. Splash
 2. Onboarding — Google Sign-In fully wired (real Firebase auth call)
-3. Home
-4. Camera — uses `image_picker`
-5. Outfit Source Picker — Camera / Gallery / "Describe with AI" + catalog link
-6. AI Describe Outfit — 8 category text inputs
-7. Outfit Catalog — placeholder data (no Firestore stream yet)
-8. Processing — **real AI pipeline**: uploads photos → Gemini generates
+3. Home — "New try-on" goes to Camera; unchanged by the Outfit Collection
+   redesign below (deliberately left alone, see that section)
+4. Camera — reached only from Home's "New try-on" now. Restyled
+   (2026-07-05) to a card-list ("Take a photo" / "Choose from gallery"),
+   matching Add an Outfit's look — no longer a viewfinder-style capture UI.
+5. Outfit Collection (`my_outfits_screen.dart`) — the Outfits tab.
+   "My outfits" / "Catalog" tab switcher, see "Outfit Collection redesign"
+   section below for the full picture. Replaces the old direct-to-generate
+   Outfit Source Picker flow.
+6. Add an Outfit (`outfit_source_picker_screen.dart`) — Camera / Gallery /
+   "Describe with AI", reached from the Outfits tab's "+" tile. Repurposed
+   (2026-07-05): now *saves* into the personal collection, does not
+   generate a try-on.
+7. AI Describe Outfit — 8 category text inputs; "Save outfit" now saves
+   into the collection instead of generating (2026-07-05).
+8. Outfit Detail (`outfit_detail_screen.dart`) — new screen. The **only**
+   place a try-on can be started from now (see redesign section below).
+9. Processing — **real AI pipeline**: uploads photos → Gemini generates
    try-on → uploads result → navigates to result screen
-9. Result — displays Gemini-generated image via `Image.memory()` (bytes
-   stored in Riverpod to avoid Firebase Storage CORS issues on Flutter Web)
-10. Credits / store — purchase handler is placeholder (no real IAP yet)
-11. Profile — shows real Google name/photo/email; Sign Out works
-12. History — placeholder data (no Firestore stream yet)
+10. Result — displays Gemini-generated image via `Image.memory()` (bytes
+    stored in Riverpod to avoid Firebase Storage CORS issues on Flutter Web)
+11. Credits / store — purchase handler is placeholder (no real IAP yet)
+12. Profile — shows real Google name/photo/email; Sign Out works
+13. History — real Firestore stream, working
 
 ## AI Try-On implementation — IMPORTANT details
 
@@ -232,7 +244,76 @@ but is NOT used for the immediate result display.
   errorMessage, creditsCost, createdAt, completedAt
 - `creditLedger/{docId}` — userId, type, creditsDelta, productId,
   priceInSmallestUnit, currencyCode, relatedTryOnId, createdAt
+- `myOutfits/{docId}` — userId, name, source (camera/gallery/aiDescribed),
+  photoBase64 (null for aiDescribed), aiDescriptionMap (null otherwise),
+  createdAt. Added 2026-07-05, see "Outfit Collection redesign" below.
 - Models in `lib/shared/models/` map to/from these docs.
+
+## Outfit Collection redesign (2026-07-05)
+
+The Outfits tab used to jump straight into "pick a source → Generate",
+which never required the user to have their own photo set first —
+reachable without ever visiting Camera, causing a wasted credit + crash.
+Replaced with a proper collection model:
+
+- **Outfits tab → `MyOutfitsScreen`**: a "My outfits" / "Catalog" tab
+  switcher (user's explicit choice over two other mockup layouts shown).
+  "My outfits" has an in-grid "+" tile (the only add entry point — an
+  appbar "+" button was tried and removed as redundant). Long-press a
+  personal outfit for **Rename** / **Remove from collection**.
+- **Add an Outfit** (`outfit_source_picker_screen.dart`) now *saves* into
+  `myOutfits` instead of generating — reached via the "+" tile. New
+  outfits get an immediate default name ("My outfit"), no naming dialog.
+- **`OutfitDetailScreen`** is the only place a try-on can start from now.
+  Tapping "Try on":
+  - If the photo was just captured via Home's "New try-on" button, it's
+    used directly — no prompt (the user just deliberately provided it).
+  - Otherwise (came straight to the Outfits tab), it **always** shows a
+    2-option sheet: "Take a photo" / "Choose from gallery". A "Continue
+    with default photo" option existed briefly but was explicitly removed
+    per user feedback — don't re-add without asking.
+  - The "just came from New try-on" signal is `TryOnSessionState.
+    justCapturedUserPhoto`, a one-shot flag set by `setFreshUserPhoto()`
+    and implicitly cleared the moment any outfit is picked (see
+    `_withFreshOutfit()` in `tryon_session_provider.dart`). An earlier
+    version used "is there a photo in session state at all" instead,
+    which was buggy — a photo left over from an earlier *completed*
+    try-on in the same session incorrectly skipped the prompt for later
+    outfits too.
+  - `UserModel.defaultPhotoBase64` / `FirestoreService.setDefaultPhoto()`
+    still exist (model field + Firestore rule) but are now **unused** —
+    left in place rather than doing a bigger removal sweep.
+- **Real bug fixed**: `TryOnSessionState.copyWith()` only overwrites
+  fields it's explicitly given, so switching between outfit types
+  (catalog → photo-based → AI-described) left the *previous* type's
+  fields sitting in state — e.g. a stale `aiDescription` could silently
+  override a freshly-picked photo outfit, since `GeminiService.
+  generateTryOn()` prefers `aiDescription` over `outfitName` whenever
+  it's non-null. Fixed by `selectCatalogOutfit`/`updateAiDescription`/
+  `setOutfitPhotoBytes` all building a wholly fresh state via
+  `_withFreshOutfit()` instead of merging. **If a "wrong outfit in
+  result" bug ever resurfaces, check this class of issue first** —
+  easy to reintroduce if a new outfit-selection method skips
+  `_withFreshOutfit()`.
+- `camera_screen.dart` restyled to the same card-list look as Add an
+  Outfit (shared `lib/shared/widgets/source_card.dart`).
+- New `lib/shared/widgets/upload_progress_overlay.dart` (spinner + step
+  text like "Preparing your photo…" → "Saving…") added to all three
+  photo-picking flows — no real byte-level progress exists for these
+  steps (image compression, Firestore writes), so this uses discrete
+  step messages rather than a fake percentage, matching how the
+  Processing screen already communicates multi-step async work.
+- `outfit_catalog_screen.dart` deleted (merged into `MyOutfitsScreen`'s
+  Catalog tab). `TryOnSessionNotifier.setOutfitPhoto()` (path-based, dead
+  code) removed during the state-management fix.
+- **`myOutfits` Firestore rules were added and the user confirmed
+  republishing them** 2026-07-05. A composite index (`myOutfits`: userId
+  Asc + createdAt Desc) was flagged as needed — not explicitly confirmed
+  created, but no index errors surfaced during testing.
+- **Tested on web only so far** (via the user's own separate browser
+  session — Google Sign-In's popup can't complete inside the automated
+  Claude Code preview browser, so that tool could only be used for
+  pre-auth screens / static checks). **Not yet tested on Android.**
 
 ## Design system — DO NOT change without explicit user request
 - Vibrant violet dark theme. Background `#15131C`, accent `#7C3AED`,
@@ -250,31 +331,53 @@ but is NOT used for the immediate result display.
   wear, Footwear, Jacket/coat, Headwear, Eyewear, Accessories, Jewelry.
 
 ## Known gaps / pending work (priority order)
-1. **Test native "Save to phone" on a real Android device** — code is
-   written (see Resolved section below: `gal` package, `PhotoViewerScreen`,
-   `viewOrDownloadImage()`), confirmed working on web (opens image in a
-   new tab), but the native gallery-save path has NOT yet been tested on
-   the physical device. Next session should switch to `flutter run -d
-   RZ8R41FZ1FZ` (or current device id) and verify tapping a photo opens
-   the full-screen viewer and "Save to phone" actually saves to the
-   gallery.
-2. **Firebase Functions for purchase verification** — the credits-purchase
+1. **Android device connection blocked (2026-07-05)** — trying to test on
+   the physical device hit a Windows "USB device malfunctioned" error;
+   `adb devices` (full path `C:\Users\HP\AppData\Local\Android\Sdk\
+   platform-tools\adb.exe`, not on the Bash tool's PATH) shows nothing
+   connected at all, not even "unauthorized". Hardware/driver issue, not
+   a code issue — was mid-troubleshooting (try a different USB cable
+   first — the most likely cause of that exact error — then a different
+   port, preferably a rear/motherboard one not a hub) when the session
+   ended. Resume here first next session.
+2. **Test the Outfit Collection redesign + native "Save to phone" on
+   Android** — both are code-complete and web-confirmed only. Blocked on
+   #1. Device id previously used: `RZ8R41FZ1FZ` (Samsung SM-M315F) — may
+   have changed, re-check with `flutter devices` once reconnected.
+3. **Marketplace/affiliate tab (Admitad + Myntra)** — discussed
+   2026-07-05, no code written. Idea: search tab pulling real outfit
+   products (images/prices) via an affiliate network, "Try On" + "Buy
+   this" buttons, "Buy this" opens an affiliate deep link (commission
+   paid directly to the user by the affiliate program, not something the
+   app needs to handle). Ruled out Amazon PA-API (revokes access without
+   3 sales/180 days) and Flipkart (more gated/less documented) as first
+   choices. Landed on Admitad for **Myntra** access specifically (fashion-
+   specific, faster/easier approval than Amazon). Affiliate networks like
+   this give a **product feed** (synced periodically, indexed in-house),
+   not a live search API — plan is to index the feed in Firestore and
+   search over that, with "Buy this" using the deep link already in each
+   feed entry. **User is applying for an Admitad publisher account next**
+   — resume once they have real API credentials. Would also become the
+   real implementation of the `outfitCatalog` collection below (#4).
+4. **Firebase Functions for purchase verification** — the credits-purchase
    flow (`addCredits` in `firestore_service.dart`) has no server-side
    receipt verification; Firestore rules only bound the credits delta to
    known pack amounts, they can't confirm a real purchase happened.
-3. **Outfit Catalog** — placeholder data. Needs real Firestore
-   `outfitCatalog` collection + screen wired.
-4. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
+5. **Outfit Catalog** — still hardcoded placeholder data in
+   `my_outfits_screen.dart`'s Catalog tab. Likely future path: the
+   Admitad/Myntra marketplace work above, rather than a separate
+   `outfitCatalog` collection built independently.
+6. **In-app purchases** — 4 product IDs defined in `AppConfig.allProductIds`;
    purchase handler is a no-op placeholder (client writes credits directly
-   in "test mode" — see gap #2 above).
-5. **Verify Purchase History screen** — code is written (see Resolved
+   in "test mode" — see gap #4 above).
+7. **Verify Purchase History screen** — code is written (see Resolved
    section below), Firestore index created, but the user hasn't yet
    explicitly confirmed the screen renders correctly end-to-end. Don't
    assume done — ask/check before building on top of it.
-6. **Settings menu item** — the only remaining no-op `_MenuRow` on the
+8. **Settings menu item** — the only remaining no-op `_MenuRow` on the
    Profile screen (`onTap: () {}`); scope undefined — no decisions made
    yet about what settings this app should even have.
-7. **Compress/resize uploaded photos before sending to Gemini/Storage** —
+9. **Compress/resize uploaded photos before sending to Gemini/Storage** —
    discussed 2026-07-04, deferred. `image_picker`'s `imageQuality` is a
    no-op on Flutter Web (see AI Try-On mimeType bug above), so this needs
    its own resize/re-encode step (e.g. `image` package or canvas-based

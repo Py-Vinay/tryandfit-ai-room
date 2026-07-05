@@ -41,6 +41,31 @@ String? generateThumbnailBase64(
   }
 }
 
+/// Like [generateThumbnailBase64] but sized for reuse as real Gemini
+/// input later (default photo, saved outfit photo), not just a small
+/// preview — kept as a separate function since the two have different
+/// quality tolerances. Falls back to a smaller/lower-quality re-encode if
+/// the result would sit too close to Firestore's ~1MB document limit,
+/// rather than risking a rare `invalid-argument` write failure.
+///
+/// Returns null if the bytes can't be decoded as an image.
+String? generateStorableImageBase64(
+  Uint8List sourceBytes, {
+  int maxDimension = 1024,
+  int quality = 70,
+}) {
+  final result = generateThumbnailBase64(
+    sourceBytes,
+    maxDimension: maxDimension,
+    quality: quality,
+  );
+  if (result != null && result.length > 900000) {
+    debugPrint('[ImageUtils] storable image too large (${result.length} b64 chars), retrying smaller');
+    return generateThumbnailBase64(sourceBytes, maxDimension: 800, quality: 60);
+  }
+  return result;
+}
+
 /// Opens a Firebase Storage image URL directly (new tab on web, external
 /// app on Android) so the user can save/download it themselves. This is
 /// plain browser navigation, not a script-mediated fetch, so — unlike
