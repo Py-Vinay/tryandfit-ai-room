@@ -13,9 +13,22 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    // Matches AppConfig.developerEmail — the one account allowed to write
+    // to outfitCatalog/appConfig and read cross-user data for the
+    // Developer Analytics screen. This is the real security boundary;
+    // client-side checks just avoid showing the menu to anyone else.
+    function isDeveloper() {
+      return request.auth != null
+        && request.auth.token.email == 'vinayverma6230@gmail.com';
+    }
+
     // users/{uid} — one profile doc per authenticated user.
     match /users/{uid} {
-      allow read: if isOwner(uid);
+      // Analytics screen needs to read every user's createdAt to chart
+      // signups over time — no other fields of other users' docs are
+      // ever displayed there, but Firestore rules can't restrict which
+      // fields a query result exposes, only which documents.
+      allow read: if isOwner(uid) || isDeveloper();
 
       // Initial doc creation happens either right after sign-in
       // (FirestoreService.createOrUpdateUser) or, on a race, inside the
@@ -58,7 +71,7 @@ service cloud.firestore {
 
     // tryOnHistory/{docId} — one doc per generation attempt.
     match /tryOnHistory/{docId} {
-      allow read: if isOwner(resource.data.userId);
+      allow read: if isOwner(resource.data.userId) || isDeveloper();
       allow create: if isOwner(request.resource.data.userId);
 
       // FirestoreService.completeTryOn() touches the first 5 fields;
@@ -73,20 +86,23 @@ service cloud.firestore {
 
     // creditLedger/{docId} — append-only audit trail, never edited.
     match /creditLedger/{docId} {
-      allow read: if isOwner(resource.data.userId);
+      allow read: if isOwner(resource.data.userId) || isDeveloper();
       allow create: if isOwner(request.resource.data.userId);
       allow update, delete: if false;
     }
 
     // outfitCatalog/{docId} — shared, admin-managed catalog. Every
-    // signed-in user can read it; only the app's own developer account can
-    // write to it, via the hidden Developer screen (AppConfig.developerEmail
-    // — this rule is the real security boundary, the client-side menu
-    // gate is just about not showing the menu item to anyone else).
+    // signed-in user can read it; only the developer account can write.
     match /outfitCatalog/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.auth.token.email == 'vinayverma6230@gmail.com';
+      allow write: if isDeveloper();
+    }
+
+    // appConfig/{docId} — small admin-only config docs (e.g. the
+    // Analytics screen's estimated-cost-per-generation number). Never
+    // read or written by regular users.
+    match /appConfig/{docId} {
+      allow read, write: if isDeveloper();
     }
 
     // myOutfits/{docId} — one doc per outfit a user has captured,

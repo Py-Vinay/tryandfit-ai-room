@@ -17,6 +17,8 @@ class FirestoreService {
   CollectionReference get _ledger => _db.collection('creditLedger');
   CollectionReference get _myOutfits => _db.collection('myOutfits');
   CollectionReference get _catalog => _db.collection('outfitCatalog');
+  CollectionReference get _users => _db.collection('users');
+  DocumentReference get _analyticsConfig => _db.collection('appConfig').doc('analytics');
 
   Stream<UserModel?> userStream(String uid) {
     return _userDoc(uid).snapshots().map((snap) {
@@ -312,6 +314,46 @@ class FirestoreService {
         data[key] = (data[key] as Timestamp).toDate();
       }
     }
+  }
+
+  /// One-time fetches for the Developer Analytics screen — deliberately
+  /// plain `.get()` calls (not live `.snapshots()`), since this is an
+  /// admin-only screen checked occasionally, not something that needs to
+  /// update in real time. Fetches the whole collection unfiltered, which
+  /// is fine at this app's current scale but would need pagination or a
+  /// real aggregation pipeline (e.g. Cloud Functions + BigQuery) if the
+  /// history/user base ever grows large — not attempted here.
+  Future<List<Map<String, dynamic>>> _fetchAll(CollectionReference ref) async {
+    final snap = await ref.get();
+    return snap.docs.map((doc) {
+      final data = Map<String, dynamic>.from(doc.data() as Map);
+      _convertTimestamps(data);
+      return data;
+    }).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> fetchAllTryOnHistoryForAnalytics() =>
+      _fetchAll(_history);
+
+  Future<List<Map<String, dynamic>>> fetchAllUsersForAnalytics() =>
+      _fetchAll(_users);
+
+  Future<List<Map<String, dynamic>>> fetchAllCreditLedgerForAnalytics() =>
+      _fetchAll(_ledger);
+
+  /// Admin-set estimate (see `appConfig/analytics` doc) for what one
+  /// Gemini generation actually costs — the app has no real integration
+  /// with Google Cloud's Billing API, so this is a manually-entered
+  /// number multiplied by try-on count, not a real billed cost.
+  Future<double?> getEstimatedCostPerGeneration() async {
+    final snap = await _analyticsConfig.get();
+    if (!snap.exists) return null;
+    final data = snap.data() as Map<String, dynamic>?;
+    return (data?['estimatedCostPerGenerationUsd'] as num?)?.toDouble();
+  }
+
+  Future<void> setEstimatedCostPerGeneration(double value) async {
+    await _analyticsConfig.set({'estimatedCostPerGenerationUsd': value});
   }
 }
 
